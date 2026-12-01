@@ -21,7 +21,12 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import fp from "fastify-plugin";
 import { z } from "zod";
 import { funnelStages, funnels, trackingEvents } from "../db/schema.js";
-import { baseUrlPublica, novaChaveDeTracking, snippetDoGtm } from "../services/tracking.js";
+import {
+  baseUrlPublica,
+  normalizarCaminhos,
+  novaChaveDeTracking,
+  snippetDoGtm,
+} from "../services/tracking.js";
 
 const params = z.object({
   projectId: z.string().uuid(),
@@ -44,7 +49,12 @@ const s = (v: unknown): string | null => (v === null || v === undefined ? null :
 export default fp(async function trackingRoutes(fastify) {
   async function funilDoProjeto(projectId: string, funnelId: string) {
     const [funnel] = await fastify.db
-      .select({ id: funnels.id, nome: funnels.name, chave: funnels.trackingKey })
+      .select({
+        id: funnels.id,
+        nome: funnels.name,
+        chave: funnels.trackingKey,
+        caminhos: funnels.trackingPaths,
+      })
       .from(funnels)
       .where(and(eq(funnels.id, funnelId), eq(funnels.projectId, projectId)))
       .limit(1);
@@ -54,6 +64,24 @@ export default fp(async function trackingRoutes(fastify) {
   /** A base pública desta API — é dela que sai o `src` do script. */
   function baseUrl(request: { hostname: string }): string {
     return baseUrlPublica(request.hostname, fastify.config.API_PUBLIC_URL);
+  }
+
+  /**
+   * A condição "este caminho é da campanha", para colar nas agregações.
+   *
+   * Devolve `null` quando não há seleção — e aí nenhuma query ganha condição
+   * alguma, que é o modo descoberta: mostra tudo que o GTM do domínio manda.
+   *
+   * `coluna` vem sempre de literal daqui de dentro (`path` ou `e.path`, por
+   * causa do join com as etapas), nunca da requisição — por isso o `sql.raw`
+   * é seguro. Os caminhos em si vão parametrizados.
+   */
+  function condicaoDeCaminhos(caminhos: string[], coluna: "path" | "e.path") {
+    if (caminhos.length === 0) return null;
+    return sql`(${sql.join(
+      caminhos.map((c) => sql`position(${c} in lower(${sql.raw(coluna)})) > 0`),
+      sql` OR `,
+    )})`;
   }
 
   // ============================================================
@@ -90,7 +118,46 @@ export default fp(async function trackingRoutes(fastify) {
             ? snippetDoGtm(funnel.chave, baseUrl(request))
             : null,
         ultimoEventoEm: ultimo?.em ?? null,
+        /** Vazio = modo descoberta: a tela mostra tudo que chega. */
+        caminhos: funnel.caminhos ?? [],
       };
+    },
+  );
+
+  /**
+   * Salva quais caminhos do domínio são desta campanha.
+   *
+   * O GTM é do domínio inteiro, então sem isto o painel de uma campanha mostra
+   * o tráfego de todas as LPs do expert. Lista vazia volta ao modo descoberta
+   * em vez de esconder tudo — esconder tudo por lista vazia seria a mesma falha
+   * calada de novo.
+   *
+   * Não mexe no coletor nem na chave: a seleção é um filtro de LEITURA. Desfazer
+   * é remarcar, e o dado continua lá.
+   */
+  fastify.put(
+    "/api/projects/:projectId/funnels/:funnelId/tracking/caminhos",
+    async (request, reply) => {
+      if (request.userRole === "guest") return reply.code(403).send({ error: "Acesso negado" });
+
+      const p = params.safeParse(request.params);
+      if (!p.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+
+      const corpo = z
+        .object({ caminhos: z.array(z.string().max(500)).max(200) })
+        .safeParse(request.body);
+      if (!corpo.success) return reply.code(400).send({ error: "Caminhos inválidos" });
+
+      const funnel = await funilDoProjeto(p.data.projectId, p.data.funnelId);
+      if (!funnel) return reply.code(404).send({ error: "Funil não encontrado" });
+
+      const caminhos = normalizarCaminhos(corpo.data.caminhos);
+      await fastify.db
+        .update(funnels)
+        .set({ trackingPaths: caminhos, updatedAt: new Date() })
+        .where(eq(funnels.id, funnel.id));
+
+      return { caminhos };
     },
   );
 
@@ -185,19 +252,27 @@ export default fp(async function trackingRoutes(fastify) {
       // (int, 1..180), então a interpolação é de um inteiro validado.
       const desde = sql.raw(`now() - interval '${dias} days'`);
 
+      // A seleção de caminhos da campanha. Sem seleção, os dois fragmentos saem
+      // vazios e nada é filtrado — modo descoberta.
+      const caminhos = funnel.caminhos ?? [];
+      const cond = condicaoDeCaminhos(caminhos, "path");
+      const condE = condicaoDeCaminhos(caminhos, "e.path");
+      const soDaCampanha = cond ? sql` AND ${cond}` : sql``;
+      const soDaCampanhaE = condE ? sql` AND ${condE}` : sql``;
+
       // ── Ao vivo: últimos 30 minutos ───────────────────────────────────────
       const aoVivo = await fastify.db.execute(sql`
         SELECT
           COUNT(DISTINCT visitor_id)                                  AS visitantes,
           COUNT(*) FILTER (WHERE tipo = 'pageview')                   AS pageviews
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= now() - interval '30 minutes'
+        WHERE funnel_id = ${id} AND criado_em >= now() - interval '30 minutes'${soDaCampanha}
       `);
 
       const aoVivoPorPagina = await fastify.db.execute(sql`
         SELECT path, COUNT(DISTINCT visitor_id) AS visitantes
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= now() - interval '30 minutes'
+        WHERE funnel_id = ${id} AND criado_em >= now() - interval '30 minutes'${soDaCampanha}
         GROUP BY path
         ORDER BY visitantes DESC
         LIMIT 10
@@ -222,7 +297,7 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(*) FILTER (WHERE tipo = 'clique' AND interativo = false) AS cliques_mortos,
           COUNT(*) FILTER (WHERE tipo = 'clique' AND raiva = true)      AS cliques_raiva
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
       `);
 
       // ── Por dia ───────────────────────────────────────────────────────────
@@ -235,7 +310,7 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(*) FILTER (WHERE tipo = 'pageview')                          AS pageviews,
           COUNT(DISTINCT visitor_id) FILTER (WHERE tipo = 'lead')            AS leads
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
         GROUP BY dia
         ORDER BY dia ASC
       `);
@@ -254,7 +329,7 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(DISTINCT e.session_id) FILTER (WHERE e.tipo = 'engajamento') AS sessoes_com_tempo
         FROM ${trackingEvents} e
         LEFT JOIN ${funnelStages} st ON st.id = e.stage_id
-        WHERE e.funnel_id = ${id} AND e.criado_em >= ${desde}
+        WHERE e.funnel_id = ${id} AND e.criado_em >= ${desde}${soDaCampanhaE}
         GROUP BY e.path, e.stage_id, st.name
         ORDER BY visitantes DESC
         LIMIT 50
@@ -267,7 +342,7 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(DISTINCT visitor_id)                               AS visitantes,
           COUNT(DISTINCT visitor_id) FILTER (WHERE tipo = 'lead')  AS leads
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
         GROUP BY aparelho
         ORDER BY visitantes DESC
       `);
@@ -287,7 +362,7 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(DISTINCT visitor_id)                               AS visitantes,
           COUNT(DISTINCT visitor_id) FILTER (WHERE tipo = 'lead')  AS leads
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
         GROUP BY origem, midia
         ORDER BY visitantes DESC
         LIMIT 25
@@ -301,12 +376,32 @@ export default fp(async function trackingRoutes(fastify) {
           COUNT(DISTINCT visitor_id)                               AS visitantes,
           COUNT(DISTINCT visitor_id) FILTER (WHERE tipo = 'lead')  AS leads
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
           AND utm_campaign IS NOT NULL AND utm_campaign <> ''
         GROUP BY campanha, conteudo
         ORDER BY visitantes DESC
         LIMIT 25
       `);
+
+      // ── O que a seleção está escondendo ───────────────────────────────────
+      // Sem isto, um pedaço de caminho mal digitado esconde tráfego real e o
+      // sintoma é painel vazio, sem pista de por quê — a falha calada de novo.
+      // Com isto, a tela mostra "estas páginas estão chegando e estão de fora"
+      // e dá um clique para incluir. Vazio quando não há seleção: no modo
+      // descoberta nada está de fora.
+      const fora = cond
+        ? await fastify.db.execute(sql`
+            SELECT
+              path                                       AS path,
+              COUNT(DISTINCT visitor_id)                 AS visitantes,
+              COUNT(*) FILTER (WHERE tipo = 'pageview')  AS pageviews
+            FROM ${trackingEvents}
+            WHERE funnel_id = ${id} AND criado_em >= ${desde} AND NOT ${cond}
+            GROUP BY path
+            ORDER BY visitantes DESC
+            LIMIT 20
+          `)
+        : { rows: [] };
 
       const t = (totais.rows[0] ?? {}) as Row;
       const visitantes = n(t.visitantes);
@@ -319,6 +414,14 @@ export default fp(async function trackingRoutes(fastify) {
 
       return {
         periodo: { dias },
+        /** A seleção em vigor. Vazia = modo descoberta. */
+        caminhos,
+        /** Páginas que chegaram e a seleção deixou de fora. */
+        foraDaCampanha: (fora.rows as unknown as Row[]).map((r) => ({
+          path: String(r.path),
+          visitantes: n(r.visitantes),
+          pageviews: n(r.pageviews),
+        })),
         aoVivo: {
           visitantes: n(av.visitantes),
           pageviews: n(av.pageviews),
@@ -402,6 +505,8 @@ export default fp(async function trackingRoutes(fastify) {
 
       const id = funnel.id;
       const desde = sql.raw(`now() - interval '${q.data.days} days'`);
+      const cond = condicaoDeCaminhos(funnel.caminhos ?? [], "path");
+      const soDaCampanha = cond ? sql` AND ${cond}` : sql``;
       const filtroPath = q.data.path ? sql`AND path = ${q.data.path}` : sql``;
       const filtroAparelho = q.data.aparelho
         ? sql`AND aparelho = ${q.data.aparelho}::tracking_aparelho`
@@ -422,7 +527,7 @@ export default fp(async function trackingRoutes(fastify) {
           AVG(x)                                             AS x,
           AVG(y)                                             AS y
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND tipo = 'clique' AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND tipo = 'clique' AND criado_em >= ${desde}${soDaCampanha}
           AND seletor IS NOT NULL
           ${filtroPath}
           ${filtroAparelho}
@@ -436,7 +541,7 @@ export default fp(async function trackingRoutes(fastify) {
       const pontos = await fastify.db.execute(sql`
         SELECT x, y, aparelho, path
         FROM ${trackingEvents}
-        WHERE funnel_id = ${id} AND tipo = 'clique' AND criado_em >= ${desde}
+        WHERE funnel_id = ${id} AND tipo = 'clique' AND criado_em >= ${desde}${soDaCampanha}
           AND x IS NOT NULL AND y IS NOT NULL
           ${filtroPath}
           ${filtroAparelho}

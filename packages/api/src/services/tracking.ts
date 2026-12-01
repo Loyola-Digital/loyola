@@ -276,6 +276,49 @@ export function resolverEtapa(path: string, etapas: EtapaRastreada[]): string | 
   return melhor?.id ?? null;
 }
 
+// ─────────────────────────────────────────────────────────────
+// Quais caminhos são desta campanha
+// ─────────────────────────────────────────────────────────────
+
+/** Teto de pedaços por campanha. Acima disso é filtro, não seleção. */
+export const MAX_CAMINHOS = 50;
+
+/**
+ * Limpa a lista de caminhos vinda da tela.
+ *
+ * Passa pelo mesmo `caminhoDoFiltro` da resolução de etapa, então aceita URL
+ * inteira colada do navegador, caminho, ou só o pedaço do slug — e qualquer um
+ * dos três vira a mesma coisa guardada. Query e hash caem: `?utm_source=x` na
+ * URL colada não pode virar parte do que se compara.
+ */
+export function normalizarCaminhos(cru: unknown): string[] {
+  if (!Array.isArray(cru)) return [];
+  const vistos = new Set<string>();
+  for (const item of cru) {
+    const limpo = caminhoDoFiltro(typeof item === "string" ? item : null);
+    // "/" sozinho casaria com tudo — selecionar isso é o mesmo que não
+    // selecionar nada, e ainda esconderia o aviso de modo descoberta.
+    if (!limpo || limpo === "/") continue;
+    vistos.add(limpo);
+    if (vistos.size >= MAX_CAMINHOS) break;
+  }
+  return [...vistos];
+}
+
+/**
+ * Este caminho é desta campanha?
+ *
+ * Lista vazia responde `true` para tudo, de propósito: é o modo descoberta.
+ * Casa por substring (não por prefixo) pelo mesmo motivo de `resolverEtapa` —
+ * assim `dg-pg06` casa com `/dg-pg06-captura-a` sem o operador ter que acertar
+ * a barra inicial nem o sufixo da variação.
+ */
+export function daCampanha(path: string, caminhos: string[]): boolean {
+  if (caminhos.length === 0) return true;
+  const p = path.toLowerCase();
+  return caminhos.some((c) => p.includes(c));
+}
+
 /** O filtro pode ser URL inteira, caminho ou pedaço de caminho. */
 function caminhoDoFiltro(bruto: string | null | undefined): string | null {
   if (typeof bruto !== "string") return null;

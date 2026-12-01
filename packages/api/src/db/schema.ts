@@ -841,6 +841,14 @@ export const funnels = pgTable(
      * tracking desligado. Rotacionar invalida o que já foi colado no GTM.
      */
     trackingKey: varchar("tracking_key", { length: 32 }),
+    /**
+     * Quais caminhos do domínio são desta campanha (migration 0188).
+     *
+     * O GTM é do domínio inteiro: a tag dispara em toda LP do expert, de todas
+     * as campanhas. Esta lista é o que separa. VAZIA = modo descoberta, mostra
+     * tudo que chega — é como se descobre quais caminhos existem.
+     */
+    trackingPaths: jsonb("tracking_paths").$type<string[]>().notNull().default([]),
     /** Story 10.9: soft archive. NULL = ativo, NOT NULL = arquivado. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedBy: uuid("archived_by").references(() => users.id, {

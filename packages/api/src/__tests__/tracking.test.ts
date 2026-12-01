@@ -18,6 +18,9 @@ import {
   resolverEtapa,
   scriptDoColetor,
   baseUrlPublica,
+  daCampanha,
+  MAX_CAMINHOS,
+  normalizarCaminhos,
   snippetDoGtm,
 } from "../services/tracking.js";
 
@@ -213,6 +216,56 @@ describe("etapa da página", () => {
     // Uma etapa com link "https://expert.com.br/" casaria com qualquer página.
     const frouxas = [{ id: "x", filtro: "/", links: ["https://expert.com.br/"] }];
     expect(resolverEtapa("/qualquer-coisa", frouxas)).toBeNull();
+  });
+});
+
+// O GTM é do domínio inteiro. Na primeira instalação real, o funil
+// dg-pg06-dez-26 recebeu /dg-pg-l01-bf26-downsell-a, /cpf-lista-de-espera e
+// /render — três páginas de OUTRAS campanhas do mesmo expert.
+describe("quais caminhos são da campanha", () => {
+  const alheios = ["/dg-pg-l01-bf26-downsell-a", "/cpf-lista-de-espera", "/render"];
+
+  it("sem seleção, tudo passa — é o modo descoberta", () => {
+    for (const p of [...alheios, "/dg-pg06-captura-a"]) {
+      expect(daCampanha(p, [])).toBe(true);
+    }
+  });
+
+  it("com a seleção, o alheio fica de fora e a variação entra", () => {
+    const sel = normalizarCaminhos(["dg-pg06"]);
+    expect(daCampanha("/dg-pg06-captura-a", sel)).toBe(true);
+    expect(daCampanha("/dg-pg06-captura-b", sel)).toBe(true);
+    expect(daCampanha("/dg-pg06-obrigado", sel)).toBe(true);
+    for (const p of alheios) expect(daCampanha(p, sel)).toBe(false);
+  });
+
+  it("casa por substring: não exige acertar a barra inicial", () => {
+    expect(daCampanha("/dg-pg06-captura-a", ["dg-pg06"])).toBe(true);
+    expect(daCampanha("/DG-PG06-Captura-A", ["dg-pg06"])).toBe(true);
+  });
+
+  it("aceita URL inteira colada do navegador e joga a query fora", () => {
+    expect(
+      normalizarCaminhos(["https://lps.danilogato.com.br/dg-pg06-captura-a/?utm_source=ig"]),
+    ).toEqual(["/dg-pg06-captura-a"]);
+  });
+
+  it("'/' não vira seleção: casaria com tudo e esconderia o modo descoberta", () => {
+    expect(normalizarCaminhos(["/", "  ", "dg-pg06"])).toEqual(["dg-pg06"]);
+  });
+
+  it("não duplica, respeita o teto e ignora o que não é lista", () => {
+    // Caixa diferente é o mesmo caminho; barra inicial é outro texto e fica
+    // (redundante por substring, mas inofensivo — não vale código para unificar).
+    expect(normalizarCaminhos(["dg-pg06", "DG-PG06", "/dg-pg06"])).toEqual([
+      "dg-pg06",
+      "/dg-pg06",
+    ]);
+    expect(normalizarCaminhos(Array.from({ length: 300 }, (_, i) => `/p${i}`))).toHaveLength(
+      MAX_CAMINHOS,
+    );
+    expect(normalizarCaminhos("dg-pg06")).toEqual([]);
+    expect(normalizarCaminhos(null)).toEqual([]);
   });
 });
 

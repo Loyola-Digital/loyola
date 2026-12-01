@@ -26,6 +26,14 @@ export interface TrackingConfig {
   /** A linha para colar na tag de HTML personalizado do GTM. */
   snippet: string | null;
   ultimoEventoEm: string | null;
+  /**
+   * Os pedaços de caminho que são desta campanha.
+   *
+   * VAZIO = modo descoberta: o GTM é do domínio inteiro, então o painel mostra
+   * tudo que chega, inclusive de outras campanhas do mesmo expert. É assim que
+   * se descobre quais caminhos existem para então selecionar.
+   */
+  caminhos: string[];
 }
 
 export interface TrackingPagina {
@@ -44,6 +52,10 @@ export interface TrackingPagina {
 
 export interface TrackingResumo {
   periodo: { dias: number };
+  /** A seleção em vigor neste resumo. Vazia = modo descoberta. */
+  caminhos: string[];
+  /** Páginas que chegaram e a seleção deixou de fora. */
+  foraDaCampanha: { path: string; visitantes: number; pageviews: number }[];
   aoVivo: {
     visitantes: number;
     pageviews: number;
@@ -170,6 +182,29 @@ export function useAtivarTracking(projectId: string, funnelId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tracking-config", projectId, funnelId] });
       qc.invalidateQueries({ queryKey: ["tracking-resumo", projectId, funnelId] });
+    },
+  });
+}
+
+/**
+ * Salva quais caminhos são desta campanha.
+ *
+ * É filtro de LEITURA: desmarcar devolve o dado, nada é descartado na coleta.
+ * Por isso invalida o resumo — a mudança aparece no número na hora.
+ */
+export function useSalvarCaminhos(projectId: string, funnelId: string) {
+  const apiClient = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (caminhos: string[]) =>
+      apiClient<{ caminhos: string[] }>(`${base(projectId, funnelId)}/caminhos`, {
+        method: "PUT",
+        body: JSON.stringify({ caminhos }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tracking-config", projectId, funnelId] });
+      qc.invalidateQueries({ queryKey: ["tracking-resumo", projectId, funnelId] });
+      qc.invalidateQueries({ queryKey: ["tracking-cliques", projectId, funnelId] });
     },
   });
 }
