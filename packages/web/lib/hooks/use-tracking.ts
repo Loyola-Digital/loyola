@@ -97,6 +97,21 @@ export interface TrackingResumo {
 export interface TrackingCliques {
   periodo: { dias: number };
   filtro: { path: string | null; aparelho: string | null };
+  /**
+   * O fundo e a régua do mapa de calor, por aparelho.
+   *
+   * `x`/`y` são fração 0..1 do documento, então para virar posição faltam o
+   * `host` (a URL que o mapa carrega atrás) e a `altura` (o denominador do
+   * `y`). A altura é por aparelho porque a mesma página é mais alta no celular.
+   * Vazio quando nenhuma página está escolhida.
+   */
+  pagina: {
+    aparelho: string;
+    host: string | null;
+    altura: number | null;
+    /** Zero = os eventos são anteriores à coleta de altura (migration 0189). */
+    comAltura: number;
+  }[];
   porElemento: {
     seletor: string;
     rotulo: string | null;

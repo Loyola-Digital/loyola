@@ -41,6 +41,10 @@ export interface EventoLimpo {
   path: string;
   aparelho: Aparelho;
   largura: number | null;
+  /** Altura do documento em px — o denominador do `y` no mapa de calor. */
+  altura: number | null;
+  /** Domínio da página — o que o mapa de calor carrega como fundo. */
+  host: string | null;
   x: number | null;
   y: number | null;
   seletor: string | null;
@@ -136,6 +140,21 @@ export function caminhoLimpo(url: unknown): string | null {
   return p.slice(0, 500);
 }
 
+/**
+ * O domínio da página, para o mapa de calor conseguir carregar o fundo.
+ *
+ * Só nome de host: sem porta, sem credencial de URL, sem caminho. A lista de
+ * caracteres permitidos é estreita de propósito — este valor volta para a tela
+ * como `src` de um iframe, e aceitar qualquer texto aqui seria deixar o
+ * navegador do visitante escolher o que o painel carrega.
+ */
+export function hostLimpo(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const h = v.trim().toLowerCase().replace(/:\d+$/, "");
+  if (!h || h.length > 253) return null;
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h) ? h : null;
+}
+
 function texto(v: unknown, max: number): string | null {
   if (typeof v !== "string") return null;
   const t = v.trim();
@@ -211,6 +230,10 @@ export function normalizarEvento(cru: unknown): EventoLimpo | null {
     path,
     aparelho: aparelhoDaLargura(largura),
     largura,
+    // Altura do documento: o denominador do `y`. Teto de 200 mil px porque
+    // acima disso é bug de layout (rolagem infinita), não página.
+    altura: inteiro(e.h, 1, 200000),
+    host: hostLimpo(e.hs),
     x: tipo === "clique" ? fracao(e.x) : null,
     y: tipo === "clique" ? fracao(e.y) : null,
     seletor: tipo === "clique" ? texto(e.sel, 200) : null,
@@ -411,6 +434,10 @@ export function scriptDoColetor(): string {
 try{
 var D=document,W=window,N=navigator;
 if(N.doNotTrack==="1"||W.doNotTrack==="1"||N.msDoNotTrack==="1")return;
+/* Dentro de iframe NUNCA coleta. O mapa de calor do painel carrega a LP de
+   verdade como fundo; sem esta linha, cada abertura do mapa viraria visita no
+   numero do expert. Vale para qualquer embed, nao so o nosso. */
+if(W.top!==W.self)return;
 var S=D.currentScript;
 if(!S){var L=D.getElementsByTagName("script");for(var i=L.length-1;i>=0;i--){if(L[i].src&&L[i].src.indexOf("/t.js?k=")>-1){S=L[i];break;}}}
 if(!S||!S.src)return;
@@ -438,7 +465,7 @@ var REF=null;try{REF=D.referrer&&D.referrer.indexOf(W.location.host)<0?D.referre
 
 var Q=[],TMR=null;
 function w(){return W.innerWidth||D.documentElement.clientWidth||0;}
-function base(t){return {t:t,v:V,s:SS,p:W.location.pathname,w:w(),ref:REF,us:US,um:UM,uc:UC,uo:UO,ut:UT};}
+function base(t){return {t:t,v:V,s:SS,p:W.location.pathname,hs:W.location.hostname,w:w(),h:H,ref:REF,us:US,um:UM,uc:UC,uo:UO,ut:UT};}
 function env(){if(!Q.length)return;var b=JSON.stringify({k:K,e:Q});Q=[];
 if(TMR){clearTimeout(TMR);TMR=null;}
 try{var p=fetch(EP,{method:"POST",body:b,keepalive:true,mode:"no-cors",headers:{"Content-Type":"text/plain"}});
@@ -447,6 +474,16 @@ function bea(b){try{if(N.sendBeacon)N.sendBeacon(EP,b);}catch(e){}}
 function add(o,agora){Q.push(o);set(sessionStorage,"_lxt",""+Date.now());
 if(agora||Q.length>=20){env();return;}
 if(!TMR)TMR=setTimeout(env,3000);}
+
+/* ── Altura do documento ──
+   Fica em cache e só é relida no resize: ler scrollHeight a cada quadro de
+   rolagem força recálculo de layout e trava a página. Medida ANTES do
+   primeiro evento porque \`base()\` a manda em todos — é o denominador do \`y\`,
+   e sem ela o mapa de calor não tem contra o que desenhar. */
+var H=0;
+function altura(){H=Math.max(D.body?D.body.scrollHeight:0,D.documentElement?D.documentElement.scrollHeight:0,1);}
+altura();
+W.addEventListener("resize",function(){altura();},{passive:true});
 
 /* ── Página ── */
 add(base("pageview"),true);
@@ -468,10 +505,7 @@ W.addEventListener("pagehide",manda,false);
 /* ── Rolagem: cada marco uma vez ──
    A altura do documento fica em cache e só é relida no resize: ler scrollHeight
    a cada quadro de rolagem força recálculo de layout e trava a página. */
-var H=0,marcos=[25,50,75,100],mi=0,rAF=0;
-function altura(){H=Math.max(D.body?D.body.scrollHeight:0,D.documentElement?D.documentElement.scrollHeight:0,1);}
-altura();
-W.addEventListener("resize",function(){altura();},{passive:true});
+var marcos=[25,50,75,100],mi=0,rAF=0;
 W.addEventListener("scroll",function(){if(rAF)return;
 rAF=W.requestAnimationFrame?W.requestAnimationFrame(rola):setTimeout(rola,100);},{passive:true});
 function rola(){rAF=0;if(mi>=marcos.length)return;

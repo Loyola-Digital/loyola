@@ -159,6 +159,8 @@ export default fp(async function trackingColetorRoutes(fastify) {
             path: e.path,
             aparelho: e.aparelho,
             largura: e.largura,
+            altura: e.altura,
+            host: e.host,
             x: e.x,
             y: e.y,
             seletor: e.seletor,
