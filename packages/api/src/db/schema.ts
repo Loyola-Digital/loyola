@@ -6629,6 +6629,19 @@ export const trackingEvents = pgTable(
     path: text("path").notNull(),
     aparelho: trackingAparelhoEnum("aparelho").notNull(),
     largura: integer("largura"),
+    /**
+     * Altura do documento em px (migration 0189). É o DENOMINADOR do `y`: sem
+     * ela a fração não volta a ser posição, e o mapa de calor não desenha. Por
+     * evento, porque a mesma página tem altura diferente em cada largura de
+     * tela e muda quando a página muda.
+     */
+    altura: integer("altura"),
+    /**
+     * Domínio da página (migration 0189). O `path` sozinho não dá para carregar
+     * como fundo do mapa, e guardar o host evita cadastrar domínio por
+     * campanha. Site público do expert — não é dado pessoal.
+     */
+    host: text("host"),
     /** clique: fração 0..1 do documento. */
     x: real("x"),
     y: real("y"),

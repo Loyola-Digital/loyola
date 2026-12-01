@@ -21,6 +21,7 @@ import {
   Activity,
   Check,
   Copy,
+  Flame,
   Hand,
   ListFilter,
   Loader2,
@@ -47,6 +48,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MapaDeCalor } from "@/components/funnels/tracking-mapa-de-calor";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -941,6 +943,20 @@ function Atrito({
       ) : !cliques.data || cliques.data.porElemento.length === 0 ? (
         <Vazio texto="Nenhum clique registrado com esse filtro." />
       ) : (
+        <div className="space-y-5">
+          {/* O mapa desenhado exige UMA página e UMA faixa de tela: a largura
+              decide o layout que a pessoa viu, e a altura do documento é medida
+              por faixa. Com "Todas" não há fundo nem régua — então em vez de
+              desenhar errado, diz o que falta escolher. */}
+          {path && aparelho ? (
+            <MapaDeCalor cliques={cliques.data} path={path} aparelho={aparelho} />
+          ) : (
+            <p className="inline-flex items-center gap-1.5 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+              <Flame className="h-3.5 w-3.5 text-orange-500" />
+              Para ver o mapa de calor desenhado, escolha uma página e uma faixa de tela acima.
+            </p>
+          )}
+
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -992,6 +1008,7 @@ function Atrito({
             <strong className="text-foreground">Raiva</strong> = três cliques ou mais no mesmo ponto
             em um segundo.
           </p>
+        </div>
         </div>
       )}
     </Secao>

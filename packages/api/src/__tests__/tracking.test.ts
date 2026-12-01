@@ -309,6 +309,32 @@ describe("o que vai no GTM", () => {
     expect(js).not.toContain(".cookie");
   });
 
+  it("o coletor é JavaScript válido", () => {
+    // Escrito à mão, sem passo de build, e servido para o navegador de todo
+    // visitante de toda LP: um erro de sintaxe aqui não quebra o deploy, quebra
+    // a coleta inteira em silêncio. `new Function` compila sem executar.
+    expect(() => new Function(scriptDoColetor())).not.toThrow();
+  });
+
+  it("o coletor NÃO coleta dentro de iframe", () => {
+    // O mapa de calor carrega a LP de verdade como fundo. Sem este guarda, cada
+    // abertura do mapa viraria visita no número do expert.
+    expect(scriptDoColetor()).toContain("W.top!==W.self");
+  });
+
+  it("o coletor manda a altura do documento, e mede antes do primeiro evento", () => {
+    const js = scriptDoColetor();
+    // `h` é o denominador do `y`: sem ele a fração não volta a ser posição.
+    expect(js).toContain("h:H");
+    expect(js).toContain("hs:W.location.hostname");
+    // A ordem importa: `base()` manda `H` em TODO evento, e o pageview é o
+    // primeiro. Se a medição ficar depois, o pageview sai com altura indefinida.
+    const medicao = js.indexOf("var H=0");
+    const pageview = js.indexOf('add(base("pageview")');
+    expect(medicao).toBeGreaterThan(-1);
+    expect(medicao).toBeLessThan(pageview);
+  });
+
   it("o coletor manda por fetch com sendBeacon de reserva, não o contrário", () => {
     // sendBeacon devolve `true` ao enfileirar mesmo quando a extensão cancela
     // depois — se fosse o principal, a falha seria silenciosa e o fallback

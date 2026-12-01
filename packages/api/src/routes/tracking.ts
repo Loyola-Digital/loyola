@@ -549,9 +549,45 @@ export default fp(async function trackingRoutes(fastify) {
         LIMIT 5000
       `);
 
+      // ── O fundo e a régua do mapa de calor ────────────────────────────────
+      // `x`/`y` são fração 0..1 do documento (decisão da 0187: pixel absoluto
+      // só vale na largura em que foi medido). Para virar posição de novo
+      // faltam duas coisas, e as duas vêm daqui:
+      //   host    → a URL que o desenho carrega como fundo
+      //   altura  → o denominador do `y`, por APARELHO, porque a mesma página
+      //             tem altura diferente em cada largura de tela
+      // Mediana e não média: uma única visita com layout quebrado (ou um
+      // `scrollHeight` lido durante animação de entrada) puxaria a média e
+      // desalinharia o mapa inteiro.
+      const pagina = q.data.path
+        ? await fastify.db.execute(sql`
+            SELECT
+              aparelho                                               AS aparelho,
+              mode() WITHIN GROUP (ORDER BY host)                    AS host,
+              percentile_disc(0.5) WITHIN GROUP (ORDER BY altura)    AS altura,
+              COUNT(*) FILTER (WHERE altura IS NOT NULL)             AS com_altura
+            FROM ${trackingEvents}
+            WHERE funnel_id = ${id} AND path = ${q.data.path} AND criado_em >= ${desde}
+              ${soDaCampanha}
+            GROUP BY aparelho
+          `)
+        : { rows: [] };
+
       return {
         periodo: { dias: q.data.days },
         filtro: { path: q.data.path ?? null, aparelho: q.data.aparelho ?? null },
+        /**
+         * Por aparelho, porque a altura do documento depende da largura da
+         * tela. Vazio quando nenhuma página está escolhida — sem página não há
+         * fundo para desenhar.
+         */
+        pagina: (pagina.rows as unknown as Row[]).map((r) => ({
+          aparelho: String(r.aparelho),
+          host: s(r.host),
+          altura: r.altura === null ? null : n(r.altura),
+          /** Quantos eventos trouxeram altura. Zero = dado anterior à 0189. */
+          comAltura: n(r.com_altura),
+        })),
         porElemento: (porElemento.rows as unknown as Row[]).map((r) => ({
           seletor: String(r.seletor),
           rotulo: s(r.rotulo),
