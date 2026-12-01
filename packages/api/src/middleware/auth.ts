@@ -13,6 +13,11 @@ export default fp(async function authPlugin(fastify) {
     // Story 36.2: rotas públicas autenticam por X-API-Key (middleware próprio),
     // não pelo Clerk. Não exigir usuário Clerk aqui.
     if (request.url.startsWith("/api/public/")) return;
+    // Tracking próprio: o coletor roda no navegador de um visitante da LP do
+    // expert, que não tem conta nenhuma aqui. Quem identifica o funil é a chave
+    // pública na URL, e a rota só ACRESCENTA evento — não lê nada. O `t.js` é o
+    // script em si, buscado como asset.
+    if (request.url === "/api/t" || request.url.startsWith("/t.js")) return;
     // Callback OAuth do SendFlow: chega como navegação vinda do domínio DELES,
     // sem cookie de sessão nosso. Quem autoriza é o `state` — segredo de uso
     // único que nós mesmos geramos, com validade curta.

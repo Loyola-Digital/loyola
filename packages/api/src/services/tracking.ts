@@ -1,0 +1,451 @@
+/**
+ * Tracking próprio: a lógica do coletor e o script que vai no GTM.
+ *
+ * Tudo aqui é função pura — quem fala com o banco é `routes/tracking*.ts`. O
+ * motivo é o de sempre: o que decide se um evento entra ou é descartado precisa
+ * estar alcançável pelo teste sem subir Postgres.
+ *
+ * ## Por que um tracking nosso, tendo GA4 e Plausible
+ *
+ * Duas coisas que aquilo não dá:
+ *
+ * 1. **O que o bloqueador come.** `googletagmanager.com` e `google-analytics.com`
+ *    estão em toda lista de bloqueio padrão. `api.loyoladigital.com` não está em
+ *    nenhuma, porque é domínio nosso. A diferença é visita que o GA4 nunca vê.
+ * 2. **Ligar no funil sem depender de digitação.** No GA4 a campanha é uma
+ *    string de UTM que alguém escreveu certo. Aqui o evento nasce com
+ *    `funnelId` porque a CHAVE do script é do funil.
+ *
+ * ## Zero dado pessoal
+ *
+ * Nada do que este arquivo produz tem e-mail, telefone, nome ou IP. O evento
+ * `lead` é só uma MARCA ("aqui alguém se inscreveu"), para fechar a conversão
+ * visitante→lead; a identidade continua em `webhook_leads`. É o que sustenta
+ * first-party sem banner.
+ */
+
+import { randomBytes } from "node:crypto";
+
+// ─────────────────────────────────────────────────────────────
+// Tipos
+// ─────────────────────────────────────────────────────────────
+
+export type TipoDeEvento = "pageview" | "engajamento" | "scroll" | "clique" | "lead";
+export type Aparelho = "mobile" | "tablet" | "desktop";
+
+/** Um evento já validado e pronto para gravar. */
+export interface EventoLimpo {
+  tipo: TipoDeEvento;
+  visitorId: string;
+  sessionId: string;
+  path: string;
+  aparelho: Aparelho;
+  largura: number | null;
+  x: number | null;
+  y: number | null;
+  seletor: string | null;
+  rotulo: string | null;
+  interativo: boolean | null;
+  raiva: boolean | null;
+  valor: number | null;
+  referrer: string | null;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  utmContent: string | null;
+  utmTerm: string | null;
+}
+
+const TIPOS: ReadonlySet<string> = new Set([
+  "pageview",
+  "engajamento",
+  "scroll",
+  "clique",
+  "lead",
+]);
+
+// ─────────────────────────────────────────────────────────────
+// Chave pública
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * A chave que identifica o funil no script colado no GTM.
+ *
+ * Só `[a-z0-9]` porque ela viaja na query string do `src` e é lida por regex no
+ * próprio navegador — um `+` ou `/` de base64 viraria dor de cabeça de escape
+ * em troca de nada. 24 hex = 96 bits: não é segredo de autenticação (quem abre
+ * a página vê), é identificador não-adivinhável.
+ */
+export function novaChaveDeTracking(): string {
+  return randomBytes(12).toString("hex");
+}
+
+export function chaveValida(chave: unknown): chave is string {
+  return typeof chave === "string" && /^[a-f0-9]{24}$/.test(chave);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Normalização
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * A faixa de aparelho a partir da LARGURA DA JANELA, não do User-Agent.
+ *
+ * A largura é o que decide o layout que a pessoa viu — e é o que o mapa de
+ * calor precisa para não misturar o botão de celular com o de desktop. O UA
+ * mente (modo desktop no celular), muda de formato a cada versão do Chrome e é
+ * dado a mais guardado sem precisar.
+ */
+export function aparelhoDaLargura(largura: number | null | undefined): Aparelho {
+  if (typeof largura !== "number" || !Number.isFinite(largura) || largura <= 0) {
+    // Sem largura não há como saber. "desktop" seria um palpite que entorta o
+    // mapa de calor; o padrão é o mais comum no tráfego pago brasileiro.
+    return "mobile";
+  }
+  if (largura < 768) return "mobile";
+  if (largura < 1024) return "tablet";
+  return "desktop";
+}
+
+/**
+ * Só o caminho da URL, sem query e sem hash.
+ *
+ * A query string inteira é descartada de propósito: formulário em GET põe
+ * e-mail e telefone ali, e esta tabela não guarda dado pessoal. Os UTMs que
+ * interessam vêm em campos próprios, já extraídos pelo script.
+ *
+ * Barra final cai (`/obrigado/` e `/obrigado` são a mesma página) exceto na
+ * raiz, que é só `/`.
+ */
+export function caminhoLimpo(url: unknown): string | null {
+  if (typeof url !== "string" || url.length === 0) return null;
+  let p = url;
+  // Aceita URL completa ou caminho — o script manda `location.pathname`, mas um
+  // GTM mal configurado pode mandar a URL inteira.
+  if (/^https?:\/\//i.test(p)) {
+    try {
+      p = new URL(p).pathname;
+    } catch {
+      return null;
+    }
+  }
+  p = p.split("?")[0].split("#")[0];
+  if (!p.startsWith("/")) p = `/${p}`;
+  p = p.toLowerCase();
+  if (p.length > 1) p = p.replace(/\/+$/, "") || "/";
+  return p.slice(0, 500);
+}
+
+function texto(v: unknown, max: number): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return null;
+  return t.slice(0, max);
+}
+
+function id(v: unknown): string | null {
+  // O id é sorteado no navegador: aceita só o formato que nós mesmos geramos,
+  // para um valor forjado não poder carregar nada além de caracteres inertes.
+  if (typeof v !== "string") return null;
+  if (!/^[A-Za-z0-9._-]{8,36}$/.test(v)) return null;
+  return v;
+}
+
+/** Fração 0..1, presa nos limites — clique fora da página não existe. */
+function fracao(v: unknown): number | null {
+  if (typeof v !== "number" || !Number.isFinite(v)) return null;
+  return Math.min(1, Math.max(0, v));
+}
+
+function inteiro(v: unknown, min: number, max: number): number | null {
+  if (typeof v !== "number" || !Number.isFinite(v)) return null;
+  const n = Math.round(v);
+  if (n < min || n > max) return null;
+  return n;
+}
+
+function booleano(v: unknown): boolean | null {
+  return typeof v === "boolean" ? v : null;
+}
+
+/** O limite de eventos num envio. Acima disso é bug ou abuso, não visita. */
+export const MAX_EVENTOS_POR_ENVIO = 60;
+
+/**
+ * O corpo cru de `POST /api/t` virando eventos graváveis.
+ *
+ * Evento ruim é DESCARTADO em silêncio, não rejeita o lote: o navegador de um
+ * visitante não tem como corrigir nada, e devolver erro só faria o script
+ * reenviar em laço. O que sobra é o que presta.
+ */
+export function normalizarEnvio(corpo: unknown): { chave: string; eventos: EventoLimpo[] } | null {
+  if (!corpo || typeof corpo !== "object") return null;
+  const c = corpo as Record<string, unknown>;
+  if (!chaveValida(c.k)) return null;
+  if (!Array.isArray(c.e)) return null;
+
+  const eventos: EventoLimpo[] = [];
+  for (const cru of c.e.slice(0, MAX_EVENTOS_POR_ENVIO)) {
+    const ev = normalizarEvento(cru);
+    if (ev) eventos.push(ev);
+  }
+  return { chave: c.k, eventos };
+}
+
+export function normalizarEvento(cru: unknown): EventoLimpo | null {
+  if (!cru || typeof cru !== "object") return null;
+  const e = cru as Record<string, unknown>;
+
+  const tipo = typeof e.t === "string" && TIPOS.has(e.t) ? (e.t as TipoDeEvento) : null;
+  const visitorId = id(e.v);
+  const sessionId = id(e.s);
+  const path = caminhoLimpo(e.p);
+  if (!tipo || !visitorId || !sessionId || !path) return null;
+
+  const largura = inteiro(e.w, 1, 20000);
+
+  return {
+    tipo,
+    visitorId,
+    sessionId,
+    path,
+    aparelho: aparelhoDaLargura(largura),
+    largura,
+    x: tipo === "clique" ? fracao(e.x) : null,
+    y: tipo === "clique" ? fracao(e.y) : null,
+    seletor: tipo === "clique" ? texto(e.sel, 200) : null,
+    rotulo: tipo === "clique" ? texto(e.r, 80) : null,
+    interativo: tipo === "clique" ? booleano(e.i) : null,
+    raiva: tipo === "clique" ? booleano(e.g) : null,
+    // scroll: 25/50/75/100 · engajamento: segundos (teto de 2h — aba esquecida
+    // aberta a noite inteira não é engajamento).
+    valor:
+      tipo === "scroll"
+        ? inteiro(e.n, 0, 100)
+        : tipo === "engajamento"
+          ? inteiro(e.n, 0, 7200)
+          : null,
+    referrer: texto(e.ref, 500),
+    utmSource: texto(e.us, 200),
+    utmMedium: texto(e.um, 200),
+    utmCampaign: texto(e.uc, 200),
+    utmContent: texto(e.uo, 200),
+    utmTerm: texto(e.ut, 200),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Etapa da página
+// ─────────────────────────────────────────────────────────────
+
+export interface EtapaRastreada {
+  id: string;
+  /**
+   * O filtro de página que a etapa JÁ tem para o GA4 (`ga4_page_filter`) —
+   * substring do caminho. Reusado de propósito: quem usa a aba Analytics já
+   * preencheu isso, e manter dois cadastros do mesmo fato é como eles
+   * divergem.
+   */
+  filtro: string | null;
+  /** Os links de LP da etapa (`lp_links`) — a segunda fonte do mesmo fato. */
+  links: string[];
+}
+
+/**
+ * De qual etapa é esta página.
+ *
+ * Casa por substring, e o filtro MAIS LONGO ganha: `/obrigado` e `/obrigado-vip`
+ * são duas etapas, e o mais específico tem de vencer senão a página de uma cai
+ * na outra. Nada casou = `null`, que a tela mostra como "sem etapa" em vez de
+ * chutar a primeira.
+ */
+export function resolverEtapa(path: string, etapas: EtapaRastreada[]): string | null {
+  let melhor: { id: string; tamanho: number } | null = null;
+
+  for (const etapa of etapas) {
+    for (const bruto of [etapa.filtro, ...etapa.links]) {
+      const alvo = caminhoDoFiltro(bruto);
+      if (!alvo || alvo === "/") continue;
+      if (!path.includes(alvo)) continue;
+      if (!melhor || alvo.length > melhor.tamanho) {
+        melhor = { id: etapa.id, tamanho: alvo.length };
+      }
+    }
+  }
+
+  return melhor?.id ?? null;
+}
+
+/** O filtro pode ser URL inteira, caminho ou pedaço de caminho. */
+function caminhoDoFiltro(bruto: string | null | undefined): string | null {
+  if (typeof bruto !== "string") return null;
+  const t = bruto.trim().toLowerCase();
+  if (!t) return null;
+  if (/^https?:\/\//.test(t)) {
+    try {
+      const p = new URL(t).pathname.replace(/\/+$/, "");
+      return p || null;
+    } catch {
+      return null;
+    }
+  }
+  return t.split("?")[0].split("#")[0].replace(/\/+$/, "") || null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// O que vai no GTM
+// ─────────────────────────────────────────────────────────────
+
+/** A tag de HTML personalizado do GTM — uma linha, nada para configurar. */
+export function snippetDoGtm(chave: string, baseUrl: string): string {
+  return `<script src="${baseUrl.replace(/\/+$/, "")}/t.js?k=${chave}" defer></script>`;
+}
+
+/**
+ * O coletor, como texto. Servido por `GET /t.js`.
+ *
+ * Escrito em ES5 à mão, sem build: ele roda na página do expert, em navegador
+ * que não escolhemos, e um passo de build entre a edição e o que vai ao ar é
+ * exatamente onde o tracking apodrece sem ninguém ver. Compacto porque é
+ * carregado antes de tudo na LP.
+ *
+ * ## Transporte: `fetch(keepalive)` com `sendBeacon` de RESERVA
+ *
+ * Parece invertido — `sendBeacon` existe para o descarregamento da página. O
+ * problema é que o beacon sai como requisição de tipo `ping`, que as listas de
+ * privacidade bloqueiam, e `sendBeacon` devolve `true` ao ENFILEIRAR, mesmo
+ * quando a extensão cancela em seguida. Falha em silêncio e o fallback nunca
+ * roda. Com `fetch` o erro aparece e a reserva entra.
+ *
+ * `mode:'no-cors'` + `text/plain` fazem disto uma requisição simples: sem
+ * preflight, sem precisar de CORS no servidor, de qualquer domínio. Não lemos a
+ * resposta — é envio, não conversa.
+ *
+ * ## Respeita "Não me rastreie"
+ *
+ * `doNotTrack === '1'` e o script não faz nada. O GA4 ignora esse sinal; nós
+ * não, e é o que torna o legítimo interesse defensável sem banner. Custa ~5% do
+ * tráfego e é a razão de os números não baterem com o GA4 ao centavo.
+ */
+export function scriptDoColetor(): string {
+  return `/* Loyola X — tracking de campanha. Sem cookie, sem dado pessoal. */
+(function(){
+"use strict";
+try{
+var D=document,W=window,N=navigator;
+if(N.doNotTrack==="1"||W.doNotTrack==="1"||N.msDoNotTrack==="1")return;
+var S=D.currentScript;
+if(!S){var L=D.getElementsByTagName("script");for(var i=L.length-1;i>=0;i--){if(L[i].src&&L[i].src.indexOf("/t.js?k=")>-1){S=L[i];break;}}}
+if(!S||!S.src)return;
+var M=/[?&]k=([a-f0-9]{24})/.exec(S.src);if(!M)return;
+var K=M[1],EP=S.src.split("/t.js")[0]+"/api/t";
+if(W.__lxOn)return;W.__lxOn=1;
+
+function uid(){try{if(N.userAgent&&W.crypto&&W.crypto.randomUUID)return W.crypto.randomUUID();}catch(e){}
+return "x"+Math.random().toString(36).slice(2,11)+Date.now().toString(36);}
+function get(o,k){try{return o.getItem(k);}catch(e){return null;}}
+function set(o,k,v){try{o.setItem(k,v);}catch(e){}}
+
+/* Visitante: id sorteado, guardado em localStorage. Sem cookie — nada vai no
+   cabeçalho de requisição nenhuma, e domínio de terceiro não alcança. */
+var V=get(localStorage,"_lxv");if(!V){V=uid();set(localStorage,"_lxv",V);}
+/* Sessão: 30min de inatividade encerra, como todo mundo conta. */
+var SS=get(sessionStorage,"_lxs"),TT=parseInt(get(sessionStorage,"_lxt")||"0",10);
+if(!SS||!TT||Date.now()-TT>18e5)SS=uid();
+set(sessionStorage,"_lxs",SS);set(sessionStorage,"_lxt",""+Date.now());
+
+function q(n){try{var m=new RegExp("[?&]"+n+"=([^&#]*)").exec(W.location.search);
+return m?decodeURIComponent(m[1].replace(/\\+/g," ")).slice(0,200):null;}catch(e){return null;}}
+var US=q("utm_source"),UM=q("utm_medium"),UC=q("utm_campaign"),UO=q("utm_content"),UT=q("utm_term");
+var REF=null;try{REF=D.referrer&&D.referrer.indexOf(W.location.host)<0?D.referrer.slice(0,500):null;}catch(e){}
+
+var Q=[],TMR=null;
+function w(){return W.innerWidth||D.documentElement.clientWidth||0;}
+function base(t){return {t:t,v:V,s:SS,p:W.location.pathname,w:w(),ref:REF,us:US,um:UM,uc:UC,uo:UO,ut:UT};}
+function env(){if(!Q.length)return;var b=JSON.stringify({k:K,e:Q});Q=[];
+if(TMR){clearTimeout(TMR);TMR=null;}
+try{var p=fetch(EP,{method:"POST",body:b,keepalive:true,mode:"no-cors",headers:{"Content-Type":"text/plain"}});
+if(p&&p["catch"])p["catch"](function(){bea(b);});}catch(e){bea(b);}}
+function bea(b){try{if(N.sendBeacon)N.sendBeacon(EP,b);}catch(e){}}
+function add(o,agora){Q.push(o);set(sessionStorage,"_lxt",""+Date.now());
+if(agora||Q.length>=20){env();return;}
+if(!TMR)TMR=setTimeout(env,3000);}
+
+/* ── Página ── */
+add(base("pageview"),true);
+
+/* ── Tempo de aba VISÍVEL, não tempo de aba aberta ──
+   Aba em segundo plano não é leitura. Acumula e manda no fim. */
+var vis=D.visibilityState==="visible",t0=Date.now(),seg=0;
+/* Fecha o trecho que acabou. Usa o \`vis\` ANTIGO de propósito: o tempo decorrido
+   pertence ao estado anterior, não ao que está começando agora. */
+function conta(){if(vis){seg+=Math.round((Date.now()-t0)/1000);}t0=Date.now();}
+function manda(){conta();if(seg>0){var o=base("engajamento");o.n=seg;seg=0;Q.push(o);}env();}
+D.addEventListener("visibilitychange",function(){
+conta();vis=D.visibilityState==="visible";
+if(!vis)manda();},false);
+/* Fechar a aba depois de escondê-la manda um \`seg\` zerado, e aí \`manda()\` não
+   enfileira nada e \`env()\` sai na primeira linha. Não precisa de guarda. */
+W.addEventListener("pagehide",manda,false);
+
+/* ── Rolagem: cada marco uma vez ──
+   A altura do documento fica em cache e só é relida no resize: ler scrollHeight
+   a cada quadro de rolagem força recálculo de layout e trava a página. */
+var H=0,marcos=[25,50,75,100],mi=0,rAF=0;
+function altura(){H=Math.max(D.body?D.body.scrollHeight:0,D.documentElement?D.documentElement.scrollHeight:0,1);}
+altura();
+W.addEventListener("resize",function(){altura();},{passive:true});
+W.addEventListener("scroll",function(){if(rAF)return;
+rAF=W.requestAnimationFrame?W.requestAnimationFrame(rola):setTimeout(rola,100);},{passive:true});
+function rola(){rAF=0;if(mi>=marcos.length)return;
+var y=W.pageYOffset||D.documentElement.scrollTop||0;
+var pct=Math.min(100,Math.round(((y+(W.innerHeight||0))/H)*100));
+while(mi<marcos.length&&pct>=marcos[mi]){var o=base("scroll");o.n=marcos[mi];add(o);mi++;}}
+
+/* ── Cliques ──
+   Fração do documento (0..1) + seletor do elemento, nunca pixel: o mesmo botão
+   está em x=300 no notebook e x=120 no celular. Separar por aparelho acontece
+   na leitura. */
+var CLIQUES=0,ultX=0,ultY=0,ultT=0,seq=0;
+var INTER="a,button,input,select,textarea,label,summary,[role=button],[role=link],[onclick],[type=submit]";
+function sel(el){var p=[],n=0;
+while(el&&el.nodeType===1&&n<4){
+  if(el.id){p.unshift("#"+el.id);break;}
+  var s=el.tagName.toLowerCase();
+  var c=(typeof el.className==="string")?el.className.trim().split(/\\s+/).slice(0,2).join("."):"";
+  if(c)s+="."+c;
+  p.unshift(s);el=el.parentElement;n++;}
+return p.join(">").slice(0,200);}
+D.addEventListener("click",function(e){
+try{
+if(CLIQUES>=80)return;CLIQUES++;
+var el=e.target;if(!el||el.nodeType!==1)return;
+altura();
+var dw=Math.max(D.documentElement?D.documentElement.scrollWidth:0,1);
+var o=base("clique");
+o.x=Math.min(1,Math.max(0,(e.pageX||0)/dw));
+o.y=Math.min(1,Math.max(0,(e.pageY||0)/H));
+o.sel=sel(el);
+var it=el.closest?el.closest(INTER):null;
+o.i=!!it;
+var r="";try{r=(it||el).innerText||(it||el).value||(it||el).getAttribute("aria-label")||"";}catch(x){}
+o.r=r?r.replace(/\\s+/g," ").trim().slice(0,80):null;
+/* Raiva: 3+ cliques em 1s dentro de 30px. Marcado aqui porque o tempo entre
+   cliques é conhecido no navegador, sem janela de SQL depois. */
+var now=Date.now();
+if(now-ultT<1000&&Math.abs((e.clientX||0)-ultX)<30&&Math.abs((e.clientY||0)-ultY)<30){seq++;}else{seq=1;}
+ultX=e.clientX||0;ultY=e.clientY||0;ultT=now;
+o.g=seq>=3;
+add(o);
+}catch(x){}
+},true);
+
+/* ── Gancho para o GTM ──
+   \`_lx.lead()\` na tag de envio de formulário fecha a conversão visitante→lead.
+   NÃO recebe e-mail nem telefone: esta tabela não guarda dado pessoal, a
+   identidade do lead continua entrando pelo webhook de leads. */
+W._lx={lead:function(){add(base("lead"),true);},versao:1};
+}catch(e){}
+})();
+`;
+}

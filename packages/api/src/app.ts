@@ -64,6 +64,8 @@ import googleSheetsRoutes from "./routes/google-sheets.js";
 import salesRoutes from "./routes/sales.js";
 import funnelSpreadsheetsRoutes from "./routes/funnel-spreadsheets.js";
 import webhookLeadsRoutes from "./routes/webhook-leads.js";
+import trackingRoutes from "./routes/tracking.js";
+import trackingColetorRoutes from "./routes/tracking-coletor.js";
 import webhookPesquisaRoutes from "./routes/webhook-pesquisa.js";
 import stageApplicationsRoutes from "./routes/stage-applications.js";
 import stageSalesJourneyRoutes from "./routes/stage-sales-journey.js";
@@ -267,6 +269,10 @@ export async function buildServer() {
   await app.register(salesRoutes);
   await app.register(funnelSpreadsheetsRoutes);
   await app.register(webhookLeadsRoutes);
+  // Tracking próprio. O COLETOR vem antes porque ele registra o decorator
+  // `esquecerChaveDeTracking`, que as rotas de ligar/rotacionar chamam.
+  await app.register(trackingColetorRoutes);
+  await app.register(trackingRoutes);
   await app.register(webhookPesquisaRoutes);
   await app.register(stageApplicationsRoutes);
   await app.register(stageSalesJourneyRoutes);
