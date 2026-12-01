@@ -37,6 +37,8 @@ import {
   primaryKey,
   numeric,
   bigint,
+  bigserial,
+  real,
   doublePrecision,
   customType,
   type AnyPgColumn,
@@ -831,6 +833,14 @@ export const funnels = pgTable(
     /** Story 10.8: ordem manual dentro do tipo (perpetuals/launches). Hard rule
      * "perpétuos antes de lançamentos" é enforced no endpoint, não no schema. */
     sortOrder: integer("sort_order").notNull().default(0),
+    /**
+     * A chave pública do tracking próprio (migration 0187).
+     *
+     * Mora no funil, e não em tabela à parte, porque o coletor resolve a chave
+     * em TODA requisição: índice único aqui é uma busca, não um join. NULL =
+     * tracking desligado. Rotacionar invalida o que já foi colado no GTM.
+     */
+    trackingKey: varchar("tracking_key", { length: 32 }),
     /** Story 10.9: soft archive. NULL = ativo, NOT NULL = arquivado. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedBy: uuid("archived_by").references(() => users.id, {
@@ -6552,5 +6562,93 @@ export const salePushSent = pgTable(
     // Sobrou do teto diário (retirado em 25/11/2026), que consultava "quantos
     // avisei hoje neste projeto". Fica porque separa avisada de calada.
     index("idx_sale_push_sent_avisado").on(t.avisadoEm),
+  ],
+);
+
+// ============================================================
+// TRACKING PRÓPRIO (script nosso no GTM → nosso banco)
+// ============================================================
+
+export const trackingEventoEnum = pgEnum("tracking_evento", [
+  "pageview",
+  "engajamento",
+  "scroll",
+  "clique",
+  "lead",
+]);
+
+export const trackingAparelhoEnum = pgEnum("tracking_aparelho", [
+  "mobile",
+  "tablet",
+  "desktop",
+]);
+
+/**
+ * Um evento de página. Append-only, migration 0187.
+ *
+ * **Não tem dado pessoal — nenhum.** Sem e-mail, telefone, nome ou IP. O evento
+ * `lead` entra só como MARCA ("aqui alguém se inscreveu"), para a conversão
+ * visitante→lead fechar; a identidade continua em `webhook_leads`, onde lead já
+ * mora. É isso que sustenta first-party sem banner de consentimento.
+ *
+ * As colunas específicas de cada tipo ficam NULAS fora do seu tipo, em vez de
+ * num `jsonb`: `x`, `y` e `valor` são exatamente o que as agregações somam, e
+ * extrair de jsonb em milhões de linhas é o caminho curto para a tela lenta.
+ *
+ * O clique é guardado como FRAÇÃO do documento (0..1) mais o seletor CSS do
+ * elemento, nunca em pixel: o mesmo botão está em x=300 no notebook e x=120 no
+ * celular. Ver o cabeçalho da migration.
+ */
+export const trackingEvents = pgTable(
+  "tracking_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    funnelId: uuid("funnel_id")
+      .notNull()
+      .references(() => funnels.id, { onDelete: "cascade" }),
+    /**
+     * Resolvida pelo caminho da página contra os links já cadastrados na etapa.
+     * NULL = página que nenhuma etapa reclamou (aparece como "sem etapa").
+     */
+    stageId: uuid("stage_id").references(() => funnelStages.id, {
+      onDelete: "set null",
+    }),
+    tipo: trackingEventoEnum("tipo").notNull(),
+    /** Sorteado no navegador, sem cookie. Anônimo de primeira parte. */
+    visitorId: varchar("visitor_id", { length: 36 }).notNull(),
+    sessionId: varchar("session_id", { length: 36 }).notNull(),
+    /** Só o caminho — query string inteira traria PII de formulário em GET. */
+    path: text("path").notNull(),
+    aparelho: trackingAparelhoEnum("aparelho").notNull(),
+    largura: integer("largura"),
+    /** clique: fração 0..1 do documento. */
+    x: real("x"),
+    y: real("y"),
+    seletor: text("seletor"),
+    rotulo: text("rotulo"),
+    /**
+     * Clique MORTO = `false`: caiu fora de elemento interativo. É o sinal mais
+     * barato que existe de "a pessoa achou que aquilo era botão".
+     */
+    interativo: boolean("interativo"),
+    /** 3+ cliques no mesmo ponto em 1s — marcado no navegador. */
+    raiva: boolean("raiva"),
+    /** scroll: 25/50/75/100 · engajamento: segundos de aba visível. */
+    valor: integer("valor"),
+    referrer: text("referrer"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    utmContent: text("utm_content"),
+    utmTerm: text("utm_term"),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_tracking_funnel_tempo").on(t.funnelId, t.criadoEm),
+    index("idx_tracking_funnel_tipo").on(t.funnelId, t.tipo, t.criadoEm),
+    // Parciais (`WHERE tipo = 'clique'`) e composto de sessão vivem na
+    // migration: o Drizzle não declara índice parcial, e o `db:push` não os
+    // apaga porque saiu do boot (ver memória `drizzle-push-apaga-o-banco`).
+    index("idx_tracking_sessao").on(t.funnelId, t.sessionId),
   ],
 );

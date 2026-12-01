@@ -31,6 +31,7 @@ import { PlanejamentoCard } from "@/components/funnels/planejamento-card"; // St
 import { planejamentoHref, temPainelDePlanejamento } from "@/lib/utils/planejamento-entrada"; // Story 48.7
 import { OrphanCampaignsBanner } from "@/components/funnels/orphan-campaigns-banner";
 import { LinksCard } from "@/components/funnels/links-link";
+import { TrackingCard } from "@/components/funnels/tracking-link";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -325,11 +326,12 @@ export default function FunnelPage() {
         />
       )}
 
-      {/* Entradas FIXAS de todo funil: Log de Campanha (Story 38.1) e Links.
-          Nenhuma das duas é etapa — são do funil. */}
+      {/* Entradas FIXAS de todo funil: Log de Campanha (Story 38.1), Links e
+          Tracking. Nenhuma delas é etapa — são do funil. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
         <CampaignLogCard projectId={params.id} funnelId={params.funnelId} />
         <LinksCard projectId={params.id} funnelId={params.funnelId} />
+        <TrackingCard projectId={params.id} funnelId={params.funnelId} />
         {temPainelDePlanejamento(funnelData.funnelType) && <PlanejamentoCard projectId={params.id} funnelId={params.funnelId} />}
       </div>
 

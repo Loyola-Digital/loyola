@@ -1,0 +1,244 @@
+/**
+ * O que o coletor aceita, o que descarta e de qual etapa é a página.
+ *
+ * O foco é o lado hostil: tudo que chega em `POST /api/t` vem do navegador de
+ * um desconhecido, numa página que não é nossa. O teste existe para garantir
+ * que um corpo malformado não derruba o lote inteiro e que nada fora do
+ * esperado entra no banco.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  aparelhoDaLargura,
+  caminhoLimpo,
+  chaveValida,
+  novaChaveDeTracking,
+  normalizarEnvio,
+  normalizarEvento,
+  resolverEtapa,
+  scriptDoColetor,
+  snippetDoGtm,
+} from "../services/tracking.js";
+
+const base = {
+  t: "pageview",
+  v: "visitante-1",
+  s: "sessao-1",
+  p: "/inscricao",
+  w: 390,
+};
+
+describe("chave", () => {
+  it("gera 24 hex e se reconhece", () => {
+    const chave = novaChaveDeTracking();
+    expect(chave).toMatch(/^[a-f0-9]{24}$/);
+    expect(chaveValida(chave)).toBe(true);
+  });
+
+  it("recusa o que não é do nosso formato", () => {
+    for (const ruim of ["", "abc", "A".repeat(24), null, 42, `${"a".repeat(25)}`]) {
+      expect(chaveValida(ruim)).toBe(false);
+    }
+  });
+});
+
+describe("aparelho", () => {
+  it("separa pelas faixas de largura", () => {
+    expect(aparelhoDaLargura(390)).toBe("mobile");
+    expect(aparelhoDaLargura(767)).toBe("mobile");
+    expect(aparelhoDaLargura(768)).toBe("tablet");
+    expect(aparelhoDaLargura(1023)).toBe("tablet");
+    expect(aparelhoDaLargura(1440)).toBe("desktop");
+  });
+
+  it("sem largura cai em mobile, não em desktop", () => {
+    // Chutar desktop entortaria o mapa de calor: a maioria do tráfego pago
+    // brasileiro é celular.
+    expect(aparelhoDaLargura(null)).toBe("mobile");
+    expect(aparelhoDaLargura(undefined)).toBe("mobile");
+    expect(aparelhoDaLargura(0)).toBe("mobile");
+    expect(aparelhoDaLargura(Number.NaN)).toBe("mobile");
+  });
+});
+
+describe("caminho", () => {
+  it("joga fora query e hash — é por onde PII entraria", () => {
+    expect(caminhoLimpo("/obrigado?email=joao@x.com&telefone=11999")).toBe("/obrigado");
+    expect(caminhoLimpo("/aula#parte-2")).toBe("/aula");
+  });
+
+  it("aceita URL inteira e guarda só o caminho", () => {
+    expect(caminhoLimpo("https://expert.com.br/inscricao?utm_source=ig")).toBe("/inscricao");
+  });
+
+  it("barra final não cria duas páginas", () => {
+    expect(caminhoLimpo("/obrigado/")).toBe("/obrigado");
+    expect(caminhoLimpo("/obrigado")).toBe("/obrigado");
+  });
+
+  it("a raiz continua sendo a raiz", () => {
+    expect(caminhoLimpo("/")).toBe("/");
+    expect(caminhoLimpo("https://expert.com.br/")).toBe("/");
+  });
+
+  it("caixa alta não divide a mesma página em duas", () => {
+    expect(caminhoLimpo("/Obrigado")).toBe("/obrigado");
+  });
+
+  it("recusa o que não é caminho", () => {
+    expect(caminhoLimpo("")).toBeNull();
+    expect(caminhoLimpo(null)).toBeNull();
+    expect(caminhoLimpo(123)).toBeNull();
+  });
+});
+
+describe("evento", () => {
+  it("aceita um pageview inteiro", () => {
+    const e = normalizarEvento({ ...base, ref: "https://instagram.com/", us: "ig", um: "cpc" });
+    expect(e).toMatchObject({
+      tipo: "pageview",
+      path: "/inscricao",
+      aparelho: "mobile",
+      largura: 390,
+      utmSource: "ig",
+      utmMedium: "cpc",
+      referrer: "https://instagram.com/",
+    });
+  });
+
+  it("sem tipo, visitante, sessão ou caminho é descartado", () => {
+    expect(normalizarEvento({ ...base, t: "inventado" })).toBeNull();
+    expect(normalizarEvento({ ...base, t: undefined })).toBeNull();
+    expect(normalizarEvento({ ...base, v: undefined })).toBeNull();
+    expect(normalizarEvento({ ...base, s: "" })).toBeNull();
+    expect(normalizarEvento({ ...base, p: undefined })).toBeNull();
+    expect(normalizarEvento(null)).toBeNull();
+    expect(normalizarEvento("texto")).toBeNull();
+  });
+
+  it("id forjado com caractere estranho não passa", () => {
+    expect(normalizarEvento({ ...base, v: "<script>alert(1)</script>" })).toBeNull();
+    expect(normalizarEvento({ ...base, v: "a".repeat(37) })).toBeNull();
+  });
+
+  it("clique: fração fora de 0..1 é presa no limite", () => {
+    const e = normalizarEvento({ ...base, t: "clique", x: 5, y: -2, sel: "button.cta", i: true });
+    expect(e?.x).toBe(1);
+    expect(e?.y).toBe(0);
+    expect(e?.seletor).toBe("button.cta");
+    expect(e?.interativo).toBe(true);
+  });
+
+  it("campo de clique só vale em clique", () => {
+    // Um pageview carregando x/y seria evento inventado entrando como clique na
+    // hora de desenhar o mapa.
+    const e = normalizarEvento({ ...base, x: 0.5, y: 0.5, sel: "div", i: true, g: true });
+    expect(e?.x).toBeNull();
+    expect(e?.seletor).toBeNull();
+    expect(e?.interativo).toBeNull();
+    expect(e?.raiva).toBeNull();
+  });
+
+  it("scroll só aceita 0..100", () => {
+    expect(normalizarEvento({ ...base, t: "scroll", n: 75 })?.valor).toBe(75);
+    expect(normalizarEvento({ ...base, t: "scroll", n: 140 })?.valor).toBeNull();
+    expect(normalizarEvento({ ...base, t: "scroll", n: -1 })?.valor).toBeNull();
+  });
+
+  it("engajamento tem teto de 2h — aba esquecida aberta não é leitura", () => {
+    expect(normalizarEvento({ ...base, t: "engajamento", n: 95 })?.valor).toBe(95);
+    expect(normalizarEvento({ ...base, t: "engajamento", n: 86_400 })?.valor).toBeNull();
+  });
+
+  it("texto gigante é cortado, não rejeitado", () => {
+    const e = normalizarEvento({ ...base, t: "clique", sel: "a".repeat(500), r: "b".repeat(500) });
+    expect(e?.seletor).toHaveLength(200);
+    expect(e?.rotulo).toHaveLength(80);
+  });
+});
+
+describe("envio", () => {
+  it("evento ruim não derruba o lote", () => {
+    // É o comportamento central: o navegador do visitante não tem como
+    // corrigir nada, e erro aqui faria o script reenviar em laço.
+    const r = normalizarEnvio({
+      k: "a".repeat(24),
+      e: [base, { lixo: true }, { ...base, t: "scroll", n: 50 }, null],
+    });
+    expect(r?.eventos).toHaveLength(2);
+    expect(r?.eventos.map((e) => e.tipo)).toEqual(["pageview", "scroll"]);
+  });
+
+  it("sem chave válida não há envio", () => {
+    expect(normalizarEnvio({ k: "curta", e: [base] })).toBeNull();
+    expect(normalizarEnvio({ e: [base] })).toBeNull();
+    expect(normalizarEnvio({ k: "a".repeat(24) })).toBeNull();
+    expect(normalizarEnvio(null)).toBeNull();
+  });
+
+  it("lote gigante é cortado no teto", () => {
+    const r = normalizarEnvio({ k: "a".repeat(24), e: Array(500).fill(base) });
+    expect(r?.eventos).toHaveLength(60);
+  });
+});
+
+describe("etapa da página", () => {
+  const etapas = [
+    { id: "capt", filtro: "/inscricao", links: [] },
+    { id: "obr", filtro: "/obrigado", links: [] },
+    { id: "obr-vip", filtro: "/obrigado-vip", links: [] },
+    { id: "vendas", filtro: null, links: ["https://expert.com.br/carrinho"] },
+  ];
+
+  it("casa pelo filtro que a etapa já tem para o GA4", () => {
+    expect(resolverEtapa("/inscricao", etapas)).toBe("capt");
+  });
+
+  it("o filtro mais longo ganha", () => {
+    // Sem isto, a página da etapa VIP cairia na etapa de obrigado comum.
+    expect(resolverEtapa("/obrigado-vip", etapas)).toBe("obr-vip");
+    expect(resolverEtapa("/obrigado", etapas)).toBe("obr");
+  });
+
+  it("usa também o link de LP da etapa", () => {
+    expect(resolverEtapa("/carrinho", etapas)).toBe("vendas");
+  });
+
+  it("página que ninguém reclamou fica sem etapa, e não na primeira", () => {
+    expect(resolverEtapa("/politica-de-privacidade", etapas)).toBeNull();
+  });
+
+  it("filtro vazio ou raiz não captura tudo", () => {
+    // Uma etapa com link "https://expert.com.br/" casaria com qualquer página.
+    const frouxas = [{ id: "x", filtro: "/", links: ["https://expert.com.br/"] }];
+    expect(resolverEtapa("/qualquer-coisa", frouxas)).toBeNull();
+  });
+});
+
+describe("o que vai no GTM", () => {
+  it("o snippet é uma linha com a chave e sem barra dobrada", () => {
+    const chave = "a".repeat(24);
+    expect(snippetDoGtm(chave, "https://api.loyoladigital.com/")).toBe(
+      `<script src="https://api.loyoladigital.com/t.js?k=${chave}" defer></script>`,
+    );
+  });
+
+  it("o coletor respeita Não me rastreie e não usa cookie", () => {
+    const js = scriptDoColetor();
+    expect(js).toContain("doNotTrack");
+    // `document.cookie` nunca aparece: é o que torna o legítimo interesse
+    // defensável sem banner de consentimento.
+    expect(js).not.toContain("document.cookie");
+    expect(js).not.toContain(".cookie");
+  });
+
+  it("o coletor manda por fetch com sendBeacon de reserva, não o contrário", () => {
+    // sendBeacon devolve `true` ao enfileirar mesmo quando a extensão cancela
+    // depois — se fosse o principal, a falha seria silenciosa e o fallback
+    // nunca rodaria.
+    const js = scriptDoColetor();
+    expect(js.indexOf("fetch(")).toBeGreaterThan(-1);
+    expect(js.indexOf("fetch(")).toBeLessThan(js.indexOf("sendBeacon"));
+    expect(js).toContain('keepalive:true');
+  });
+});
