@@ -21,7 +21,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import fp from "fastify-plugin";
 import { z } from "zod";
 import { funnelStages, funnels, trackingEvents } from "../db/schema.js";
-import { novaChaveDeTracking, snippetDoGtm } from "../services/tracking.js";
+import { baseUrlPublica, novaChaveDeTracking, snippetDoGtm } from "../services/tracking.js";
 
 const params = z.object({
   projectId: z.string().uuid(),
@@ -52,11 +52,8 @@ export default fp(async function trackingRoutes(fastify) {
   }
 
   /** A base pública desta API — é dela que sai o `src` do script. */
-  function baseUrl(request: { protocol: string; hostname: string }): string {
-    return (
-      fastify.config.API_PUBLIC_URL?.replace(/\/$/, "") ??
-      `${request.protocol}://${request.hostname}`
-    );
+  function baseUrl(request: { hostname: string }): string {
+    return baseUrlPublica(request.hostname, fastify.config.API_PUBLIC_URL);
   }
 
   // ============================================================
