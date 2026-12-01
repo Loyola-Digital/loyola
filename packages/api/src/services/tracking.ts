@@ -296,6 +296,40 @@ function caminhoDoFiltro(bruto: string | null | undefined): string | null {
 // O que vai no GTM
 // ─────────────────────────────────────────────────────────────
 
+/** Hosts onde http é legítimo — o resto do mundo é https. */
+function ehLocal(hostname: string): boolean {
+  const h = hostname.replace(/:\d+$/, "").toLowerCase();
+  return (
+    h === "localhost" ||
+    h === "127.0.0.1" ||
+    h === "::1" ||
+    h === "[::1]" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".test")
+  );
+}
+
+/**
+ * A base pública desta API — é dela que sai o `src` do script.
+ *
+ * NÃO use `request.protocol` aqui. Atrás do Traefik ele lê o socket interno,
+ * que é http puro, e o snippet sai `http://api.loyoladigital.com/t.js`. Colado
+ * numa LP https, o navegador bloqueia como *active mixed content*: o script
+ * nunca carrega, nenhum evento sai, e o painel fica vazio sem nenhum erro em
+ * lugar algum. Foi exatamente o que aconteceu na primeira instalação real.
+ *
+ * O snippet é um artefato de copiar e colar: ele sobrevive à requisição que o
+ * gerou e vai parar no GTM de outra pessoa. Protocolo errado ali não é um bug
+ * que aparece no próximo deploy — é um bug que aparece dias depois, na forma de
+ * "instalei e não acontece nada". Por isso https é forçado em vez de deduzido
+ * de cabeçalho (`x-forwarded-proto` falta quando falta, e aí a falha volta
+ * calada): host público só é servido por https.
+ */
+export function baseUrlPublica(hostname: string, configurada?: string | null): string {
+  if (configurada) return configurada.replace(/\/+$/, "");
+  return `${ehLocal(hostname) ? "http" : "https"}://${hostname}`;
+}
+
 /** A tag de HTML personalizado do GTM — uma linha, nada para configurar. */
 export function snippetDoGtm(chave: string, baseUrl: string): string {
   return `<script src="${baseUrl.replace(/\/+$/, "")}/t.js?k=${chave}" defer></script>`;

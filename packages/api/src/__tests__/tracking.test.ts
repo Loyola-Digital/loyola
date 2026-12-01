@@ -17,6 +17,7 @@ import {
   normalizarEvento,
   resolverEtapa,
   scriptDoColetor,
+  baseUrlPublica,
   snippetDoGtm,
 } from "../services/tracking.js";
 
@@ -220,6 +221,29 @@ describe("o que vai no GTM", () => {
     const chave = "a".repeat(24);
     expect(snippetDoGtm(chave, "https://api.loyoladigital.com/")).toBe(
       `<script src="https://api.loyoladigital.com/t.js?k=${chave}" defer></script>`,
+    );
+  });
+
+  // A primeira instalação real (dg-pg06, GTM do Danilo) não coletou NADA porque
+  // o painel entregou `http://api.loyoladigital.com/t.js`: atrás do Traefik o
+  // `request.protocol` lê o socket interno. Numa LP https o navegador bloqueia
+  // como mixed content, em silêncio. Estes três testes existem para isso.
+  it("host público sai sempre em https, nunca no protocolo do socket", () => {
+    expect(baseUrlPublica("api.loyoladigital.com")).toBe("https://api.loyoladigital.com");
+    expect(snippetDoGtm("b".repeat(24), baseUrlPublica("api.loyoladigital.com"))).toContain(
+      'src="https://',
+    );
+  });
+
+  it("host local continua http, senão não se desenvolve", () => {
+    expect(baseUrlPublica("localhost:3001")).toBe("http://localhost:3001");
+    expect(baseUrlPublica("127.0.0.1:3001")).toBe("http://127.0.0.1:3001");
+    expect(baseUrlPublica("api.test")).toBe("http://api.test");
+  });
+
+  it("API_PUBLIC_URL manda, e sem barra no fim", () => {
+    expect(baseUrlPublica("qualquer", "https://api.loyoladigital.com/")).toBe(
+      "https://api.loyoladigital.com",
     );
   });
 
