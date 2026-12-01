@@ -22,14 +22,17 @@ import {
   Check,
   Copy,
   Hand,
+  ListFilter,
   Loader2,
   MousePointerClick,
+  Plus,
   Power,
   RefreshCw,
   Smartphone,
   Timer,
   TriangleAlert,
   Users,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -43,6 +46,7 @@ import {
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -57,6 +61,7 @@ import {
   type TrackingResumo,
   useAtivarTracking,
   useDesligarTracking,
+  useSalvarCaminhos,
   useTrackingCliques,
   useTrackingConfig,
   useTrackingResumo,
@@ -146,6 +151,12 @@ export function TrackingDashboard({
         </div>
       ) : resumo.data ? (
         <>
+          <PaginasDaCampanha
+            projectId={projectId}
+            funnelId={funnelId}
+            podeEditar={podeEditar}
+            dados={resumo.data}
+          />
           <AoVivo dados={resumo.data} />
           <div className="flex items-center gap-1.5">
             {PERIODOS.map((p) => (
@@ -178,6 +189,196 @@ export function TrackingDashboard({
 // ─────────────────────────────────────────────────────────────
 // Instalação
 // ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// Páginas desta campanha
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Qual tráfego entra na conta desta campanha.
+ *
+ * O GTM é do domínio inteiro: a tag dispara em toda LP do expert, de todas as
+ * campanhas, porque o acionador é "todas as páginas" — e pedir pro expert
+ * montar um acionador por campanha é pedir pra dar errado. Então a separação
+ * acontece aqui.
+ *
+ * Sem seleção, mostra tudo (modo descoberta) — é assim que se descobre quais
+ * caminhos existem naquele domínio. Com seleção, mostra só o que casa, e os
+ * caminhos de fora continuam listados com a contagem de gente: é o que impede
+ * um pedaço mal digitado de esconder tráfego real em silêncio.
+ *
+ * Filtro de LEITURA. Desmarcar devolve o número — nada é descartado na coleta.
+ */
+function PaginasDaCampanha({
+  projectId,
+  funnelId,
+  podeEditar,
+  dados,
+}: {
+  projectId: string;
+  funnelId: string;
+  podeEditar: boolean;
+  dados: TrackingResumo;
+}) {
+  const salvar = useSalvarCaminhos(projectId, funnelId);
+  // `null` = espelhando o que está salvo. Sem useEffect de sincronia: salvar
+  // com sucesso volta pra null e o espelho volta a valer.
+  const [rascunho, setRascunho] = useState<string[] | null>(null);
+  const [novo, setNovo] = useState("");
+
+  const atual = rascunho ?? dados.caminhos;
+  const mudou =
+    rascunho !== null &&
+    (rascunho.length !== dados.caminhos.length ||
+      rascunho.some((c) => !dados.caminhos.includes(c)));
+
+  // Os caminhos observados, de dentro e de fora, com quantas pessoas trouxeram.
+  const observados = useMemo(() => {
+    const mapa = new Map<string, number>();
+    for (const p of dados.porPagina) mapa.set(p.path, p.visitantes);
+    for (const f of dados.foraDaCampanha) mapa.set(f.path, f.visitantes);
+    return [...mapa].sort((a, b) => b[1] - a[1]);
+  }, [dados.porPagina, dados.foraDaCampanha]);
+
+  // Mesmo casamento por substring do servidor, só para decidir se o chip já
+  // está coberto. É a única duplicação, e é de uma linha.
+  const coberto = (path: string) => atual.some((c) => path.toLowerCase().includes(c));
+
+  const mexer = (proximo: string[]) => setRascunho(proximo);
+  const adicionar = (c: string) => {
+    const limpo = c.trim().toLowerCase();
+    if (!limpo || limpo === "/" || atual.includes(limpo)) return;
+    mexer([...atual, limpo]);
+    setNovo("");
+  };
+
+  const aplicar = () => {
+    salvar.mutate(atual, {
+      onSuccess: (r) => {
+        setRascunho(null);
+        toast.success(
+          r.caminhos.length === 0
+            ? "Seleção limpa — mostrando tudo que chega"
+            : `${r.caminhos.length} ${r.caminhos.length === 1 ? "caminho" : "caminhos"} nesta campanha`,
+        );
+      },
+      onError: (e) => toast.error(erro(e)),
+    });
+  };
+
+  const foraComGente = dados.foraDaCampanha.filter((f) => f.visitantes > 0);
+
+  return (
+    <div className="rounded-xl border p-4 space-y-3">
+      <div className="flex items-start gap-2">
+        <ListFilter className="h-4 w-4 shrink-0 text-emerald-500 mt-0.5" />
+        <div className="min-w-0">
+          <p className="font-semibold text-sm">Páginas desta campanha</p>
+          <p className="text-xs text-muted-foreground">
+            {atual.length === 0
+              ? "Nada selecionado: o GTM é do domínio inteiro, então os números abaixo incluem as outras campanhas do mesmo expert. Marque as páginas desta."
+              : "Só o que casa com estes pedaços entra na conta. É filtro de leitura — desmarcar devolve o número, nada é descartado na coleta."}
+          </p>
+        </div>
+      </div>
+
+      {atual.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {atual.map((c) => (
+            <span
+              key={c}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 pl-2.5 pr-1 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+            >
+              {c}
+              {podeEditar && (
+                <button
+                  type="button"
+                  aria-label={`Tirar ${c} da campanha`}
+                  className="rounded-full p-0.5 hover:bg-emerald-500/20"
+                  onClick={() => mexer(atual.filter((x) => x !== c))}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {observados.some(([p]) => !coberto(p)) && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            {atual.length === 0
+              ? "Chegando neste domínio — clique para marcar como desta campanha:"
+              : "Chegando e ficando de fora da conta:"}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {observados
+              .filter(([p]) => !coberto(p))
+              .map(([path, visitantes]) => (
+                <button
+                  key={path}
+                  type="button"
+                  disabled={!podeEditar}
+                  onClick={() => adicionar(path)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-dashed px-2.5 py-0.5 text-xs text-muted-foreground hover:border-emerald-500/50 hover:text-foreground disabled:cursor-default disabled:hover:border-dashed"
+                >
+                  {podeEditar && <Plus className="h-3 w-3" />}
+                  <span className="font-mono">{path}</span>
+                  <span className="tabular-nums opacity-60">{nf.format(visitantes)}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {podeEditar && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={novo}
+            onChange={(e) => setNovo(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                adicionar(novo);
+              }
+            }}
+            placeholder="ou um pedaço do slug, ex: dg-pg06"
+            className="h-8 w-full sm:w-72 text-xs"
+          />
+          <Button variant="outline" size="sm" onClick={() => adicionar(novo)} disabled={!novo.trim()}>
+            Adicionar
+          </Button>
+          {mudou && (
+            <Button size="sm" onClick={aplicar} disabled={salvar.isPending} className="gap-1.5">
+              {salvar.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              Salvar
+            </Button>
+          )}
+          {mudou && (
+            <Button variant="ghost" size="sm" onClick={() => setRascunho(null)}>
+              Desfazer
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Um pedaço digitado errado zera a tela. Esta linha é o que permite
+          perceber isso em vez de achar que o script parou de funcionar. */}
+      {atual.length > 0 && foraComGente.length > 0 && (
+        <p className="text-xs text-amber-600 dark:text-amber-500">
+          {nf.format(foraComGente.reduce((t, f) => t + f.visitantes, 0))} pessoa(s) em{" "}
+          {foraComGente.length} página(s) estão fora desta conta. Se alguma for desta campanha,
+          marque acima.
+        </p>
+      )}
+    </div>
+  );
+}
 
 function Instalacao({
   projectId,
