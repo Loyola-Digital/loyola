@@ -285,9 +285,19 @@ export function MapaDeCalor({
                   title={`Fundo do mapa de calor: ${path}`}
                   width={largura}
                   height={alturaEmUso}
-                  // Restrição TOTAL: sem scripts, o GTM do expert não roda e
-                  // nenhum pixel dele dispara por causa desta tela.
-                  sandbox=""
+                  // `allow-same-origin` e NADA mais. Scripts continuam
+                  // bloqueados — o GTM do expert não roda e nenhum pixel dele
+                  // dispara por causa desta tela.
+                  //
+                  // Sem `allow-same-origin` o documento ganha origem OPACA, e
+                  // aí todo `<link rel=stylesheet crossorigin>` manda
+                  // `Origin: null`, toma CORS e a página renderiza CRUA, sem
+                  // folha de estilo nenhuma. Foi o que aconteceu em
+                  // dg-pg06-captura-a. A combinação perigosa é
+                  // `allow-scripts allow-same-origin` JUNTOS (o conteúdo
+                  // consegue remover o próprio sandbox); sozinho, não há código
+                  // rodando lá dentro para explorar coisa alguma.
+                  sandbox="allow-same-origin"
                   referrerPolicy="no-referrer"
                   loading="lazy"
                   scrolling="no"
@@ -307,6 +317,27 @@ export function MapaDeCalor({
           </div>
         </div>
       </div>
+
+      {/* Uma LP que revela conteúdo ao rolar (`[data-reveal]{opacity:0}` ligado
+          por JavaScript) nasce invisível da dobra para baixo, e sem scripts ela
+          continua invisível — o fundo fica cortado e os cliques de baixo caem
+          no vazio. A saída é uma linha no CSS da própria LP, que não muda nada
+          para quem visita. */}
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer hover:text-foreground">
+          A página aparece cortada da dobra para baixo?
+        </summary>
+        <p className="mt-1.5 leading-relaxed">
+          É uma LP que revela o conteúdo ao rolar: ele nasce com{" "}
+          <code className="font-mono">opacity:0</code> e só aparece quando o JavaScript roda — e
+          aqui o JavaScript não roda, de propósito. Resolve com uma linha no CSS da LP, que não
+          muda nada para quem visita:
+          <code className="mt-1.5 block rounded bg-muted p-2 font-mono text-[11px]">
+            @media (scripting: none) &#123; [data-reveal] &#123; opacity: 1; transform: none; &#125;
+            &#125;
+          </code>
+        </p>
+      </details>
 
       {!url && (
         <p className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-500">
