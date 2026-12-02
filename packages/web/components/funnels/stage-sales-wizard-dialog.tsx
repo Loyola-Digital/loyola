@@ -35,7 +35,9 @@ const SALE_MAPPING_FIELDS: Array<{
   // Story 19.9 ext: campos pra mostrar na tabela unificada
   { key: "customerName", label: "Nome do Cliente" },
   { key: "productName", label: "Nome do Produto" },
-  { key: "valorBruto", label: "Valor Bruto" },
+  // 2/dez/2026: era opcional, e fonte salva sem ele zera painel, gráfico
+  // diário e aviso de venda sem reclamar de nada. A API também exige.
+  { key: "valorBruto", label: "Valor Bruto", required: true },
   { key: "valorLiquido", label: "Valor Líquido" },
   { key: "formaPagamento", label: "Forma de Pagamento" },
   { key: "canalOrigem", label: "Canal de Origem" },
@@ -132,7 +134,7 @@ export function StageSalesWizardDialog({
   const mappingFields = isEvent ? EVENT_MAPPING_FIELDS : SALE_MAPPING_FIELDS;
   const canSave = isEvent
     ? !!(mapping.customerName && mapping.valorBruto)
-    : !!(mapping.email && mapping.email.length > 0);
+    : !!(mapping.email && mapping.email.length > 0 && mapping.valorBruto);
 
   function resetState() {
     setSelectedSpreadsheet(null);
@@ -359,7 +361,7 @@ export function StageSalesWizardDialog({
                 {isEvent ? (
                   <>Mapeie as colunas da planilha de evento. <strong>Nome</strong> e <strong>Valor</strong> são obrigatórios. O <strong>Closer</strong> vira o vendedor.</>
                 ) : (
-                  <>Mapeie as colunas da sua planilha. O campo <strong>Email</strong> é obrigatório (usado para deduplicação de vendas).</>
+                  <>Mapeie as colunas da sua planilha. <strong>Email</strong> (dedup de vendas) e <strong>Valor Bruto</strong> (faturamento e aviso de venda) são obrigatórios.</>
                 )}
               </p>
 

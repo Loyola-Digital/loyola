@@ -65,15 +65,23 @@ const createSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.subtype === "event_sales") {
-      // Story 19.10: planilha de evento não exige email; exige nome + valor.
+      // Story 19.10: planilha de evento não exige email; exige nome.
       if (!data.columnMapping.customerName) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["columnMapping", "customerName"], message: "Mapeie a coluna de Nome" });
       }
-      if (!data.columnMapping.valorBruto) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["columnMapping", "valorBruto"], message: "Mapeie a coluna de Valor" });
-      }
     } else if (!data.columnMapping.email) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["columnMapping", "email"], message: "Mapeie a coluna de Email" });
+    }
+    // Valor é exigido de TODA fonte de venda, não só da de evento.
+    //
+    // Fonte salva sem coluna de valor é aceita em silêncio e some: o painel
+    // mostra R$ 0, o gráfico diário mostra R$ 0 e o aviso de venda diz
+    // "R$ 0,00" — nenhum dos três diz que falta mapear. Foi o que aconteceu na
+    // Captação Paga do dg-pg06 em 2/dez/2026, e só apareceu quando alguém
+    // estranhou a notificação. As 36 fontes em produção já têm a coluna, então
+    // a exigência não quebra nenhuma edição existente.
+    if (!data.columnMapping.valorBruto) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["columnMapping", "valorBruto"], message: "Mapeie a coluna de Valor" });
     }
   });
 
@@ -358,10 +366,15 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
 
       // Mesma validação de mapeamento do create (por subtype da planilha existente).
       if (existing.subtype === "event_sales") {
-        if (!body.columnMapping.customerName || !body.columnMapping.valorBruto)
-          return reply.code(400).send({ error: "Mapeie as colunas de Nome e Valor" });
+        if (!body.columnMapping.customerName)
+          return reply.code(400).send({ error: "Mapeie a coluna de Nome" });
       } else if (!body.columnMapping.email) {
         return reply.code(400).send({ error: "Mapeie a coluna de Email" });
+      }
+      // Ver o create: fonte de venda sem coluna de valor zera painel, gráfico e
+      // aviso de venda sem reclamar de nada.
+      if (!body.columnMapping.valorBruto) {
+        return reply.code(400).send({ error: "Mapeie a coluna de Valor" });
       }
 
       // Invalida cache da planilha antiga e da nova (caso tenha trocado de aba/arquivo).

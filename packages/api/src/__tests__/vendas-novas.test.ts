@@ -116,4 +116,15 @@ describe("texto", () => {
     const t = textoDaVenda({ ...venda("a", 1250.5), produto: null }, "bbe-pr2-out-26", "BBE");
     expect(t.corpo).toBe("BBE · R$ 1.250,50");
   });
+
+  // Regressão 2/dez/2026: dez avisos do dg-pg06 saíram dizendo "R$ 0,00"
+  // porque a fonte de venda tinha sido salva sem a coluna de valor. Zero não é
+  // venda de graça — é coluna que não respondeu, e a notificação tem de dizer
+  // isso em vez de inventar um preço.
+  it("valor zerado não vira R$ 0,00: avisa que o valor não veio da planilha", () => {
+    const t = textoDaVenda(venda("a", 0), "dg-pg06-dez-26", "DG & CPDF");
+    expect(t.titulo).toBe("Venda · dg-pg06-dez-26");
+    expect(t.corpo).toBe("DG & CPDF · sem valor na planilha · Curso");
+    expect(t.corpo).not.toContain("0,00");
+  });
 });
