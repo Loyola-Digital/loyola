@@ -202,13 +202,28 @@ export function repartir(
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
-/** O texto de uma venda: funil no título; expert (projeto), valor e produto no corpo. */
+/**
+ * O texto de uma venda: funil no título; expert (projeto), valor e produto no corpo.
+ *
+ * ## Por que valor zero não vira "R$ 0,00"
+ *
+ * Zero aqui nunca é a venda: é a COLUNA de valor que não respondeu — não
+ * mapeada na fonte, renomeada na planilha depois de mapeada, ou célula ainda
+ * vazia. "R$ 0,00" é a pior saída possível, porque parece um dado e não um
+ * defeito: em 2/dez/2026 a Captação Paga do dg-pg06 ficou das 08:02 às 10:06
+ * mandando venda zerada, e as dez notificações passaram por venda de R$ 0,00
+ * em vez de por configuração faltando. Dizer que o valor não veio põe o
+ * problema na primeira notificação, não na décima.
+ */
 export function textoDaVenda(
   venda: VendaDaPlanilha,
   nomeDoFunil: string,
   nomeDoProjeto: string,
 ): { titulo: string; corpo: string } {
-  const partes = [nomeDoProjeto, BRL.format(venda.valorBruto)];
+  const partes = [
+    nomeDoProjeto,
+    venda.valorBruto > 0 ? BRL.format(venda.valorBruto) : "sem valor na planilha",
+  ];
   if (venda.produto) partes.push(venda.produto);
   return { titulo: `Venda · ${nomeDoFunil}`, corpo: partes.join(" · ") };
 }
