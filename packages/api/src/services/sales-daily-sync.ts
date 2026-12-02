@@ -169,6 +169,39 @@ export interface ResolvedSalesSheet {
 }
 
 /**
+ * Traduz o mapeamento da tela genérica de "Planilhas vinculadas".
+ *
+ * `funnel_spreadsheets` é compartilhada por seis tipos e tem DOIS dialetos de
+ * `column_mapping` (ver `routes/funnel-spreadsheets.ts`): o CRUD genérico fala
+ * `name/phone/date/value`, o perpétuo fala
+ * `customerName/telefone/dataVenda/valorBruto`. Tudo que lê venda — este
+ * agregado, o row-level, o aviso de venda — fala só o segundo.
+ *
+ * Sem esta tradução, a planilha vinculada pela tela entra como fonte de venda e
+ * é lida com `valorBruto` inexistente: `indexOf(undefined)` dá -1 e cada linha
+ * vale R$ 0,00. São 5 fontes assim em produção, a mais antiga de 9/jul/2026, e
+ * ninguém viu porque zero parece dado. O que denunciou foi o aviso de venda do
+ * dg-bf26 dizendo "sem valor na planilha" em 2/dez/2026 — a mesma linha que
+ * antes dizia "R$ 0,00".
+ *
+ * Só PREENCHE o que falta: registro que já fala o dialeto de venda passa
+ * intacto.
+ */
+export function traduzirMapeamentoDaTela(cru: unknown): unknown {
+  if (!cru || typeof cru !== "object") return cru;
+  const m = cru as Record<string, unknown>;
+  const pegar = (destino: string, origem: string) =>
+    m[destino] === undefined && typeof m[origem] === "string" ? { [destino]: m[origem] } : {};
+  return {
+    ...m,
+    ...pegar("valorBruto", "value"),
+    ...pegar("dataVenda", "date"),
+    ...pegar("customerName", "name"),
+    ...pegar("telefone", "phone"),
+  };
+}
+
+/**
  * Resolve as planilhas de VENDA de uma etapa (regras 39.6 + capture-fallback +
  * herança da planilha do perpétuo). Exportado pra o endpoint row-level (39.I3)
  * usar EXATAMENTE as mesmas fontes do agregado.
@@ -232,7 +265,8 @@ export async function resolveSalesSheetsForStage(
     const chave = `${s.spreadsheetId}|${s.sheetName}`;
     if (vistas.has(chave)) continue;
     vistas.add(chave);
-    sheets.push(s);
+    // Dialeto da tela genérica → dialeto de venda. Ver `traduzirMapeamentoDaTela`.
+    sheets.push({ ...s, columnMapping: traduzirMapeamentoDaTela(s.columnMapping) });
   }
 
   if (sheets.length === 0 && ehCaptacaoPaga(stageRow?.stageType)) {
@@ -256,7 +290,17 @@ export async function resolveSalesSheetsForStage(
       .where(and(eq(funnelSpreadsheets.funnelId, stageRow.funnelId), eq(funnelSpreadsheets.type, "perpetual_sales")))
       .limit(1);
     if (perpSheet) {
-      sheets = [...sheets, { ...perpSheet, subtype: "perpetual_sales" }];
+      // A MESMA planilha costuma estar vinculada pela tela genérica também
+      // (mesmo arquivo, mesma aba): nos 3 perpétuos em produção está. Somar as
+      // duas conta a venda duas vezes, e com mapeamento diferente em cada uma
+      // nem o dedup por chave colapsa. O registro do perpétuo SUBSTITUI o da
+      // tela, porque o dialeto dele tem `transactionId` e `productName` — que é
+      // o que faz o dedup e a classificação de produto funcionarem.
+      const chavePerp = `${perpSheet.spreadsheetId}|${perpSheet.sheetName}`;
+      const perp = { ...perpSheet, subtype: "perpetual_sales" };
+      const jaEstava = sheets.findIndex((s) => `${s.spreadsheetId}|${s.sheetName}` === chavePerp);
+      if (jaEstava >= 0) sheets[jaEstava] = perp;
+      else sheets = [...sheets, perp];
     }
   }
   return {
