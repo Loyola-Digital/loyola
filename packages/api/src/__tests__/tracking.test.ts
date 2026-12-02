@@ -13,8 +13,12 @@ import {
   caminhoLimpo,
   chaveValida,
   novaChaveDeTracking,
+  emailLimpo,
+  MAX_CAMPOS_DO_LEAD,
   normalizarEnvio,
   normalizarEvento,
+  normalizarLead,
+  telefoneLimpo,
   resolverEtapa,
   scriptDoColetor,
   baseUrlPublica,
@@ -343,5 +347,109 @@ describe("o que vai no GTM", () => {
     expect(js.indexOf("fetch(")).toBeGreaterThan(-1);
     expect(js.indexOf("fetch(")).toBeLessThan(js.indexOf("sendBeacon"));
     expect(js).toContain('keepalive:true');
+  });
+});
+
+describe("lead do formulário", () => {
+  it("e-mail vira minúsculo e o formato é exigido", () => {
+    expect(emailLimpo("  Vaza@Exemplo.COM.br ")).toBe("vaza@exemplo.com.br");
+    expect(emailLimpo("sem-arroba")).toBeNull();
+    expect(emailLimpo("a@b")).toBeNull();
+    expect(emailLimpo("a@b.c")).toBeNull();
+    expect(emailLimpo(123)).toBeNull();
+  });
+
+  it("telefone perde a máscara — é o que faz casar com a planilha de vendas", () => {
+    expect(telefoneLimpo("(11) 99999-9999")).toBe("11999999999");
+    expect(telefoneLimpo("+55 11 99999 9999")).toBe("5511999999999");
+    // Abaixo de 8 dígitos não é telefone; acima de 15 estourou o E.164.
+    expect(telefoneLimpo("1234")).toBeNull();
+    expect(telefoneLimpo("1".repeat(16))).toBeNull();
+  });
+
+  it("sem e-mail NEM telefone não é lead", () => {
+    // É formulário de busca, cupom, ou tentativa que a validação da página vai
+    // recusar — e ouvimos na fase de captura, então ela chega aqui igual.
+    expect(normalizarLead({ n: "João" })).toBeNull();
+    expect(normalizarLead({ e: "não-é-email", f: "123" })).toBeNull();
+    expect(normalizarLead(null)).toBeNull();
+  });
+
+  it("telefone sozinho já é lead", () => {
+    // Muita LP brasileira captura só WhatsApp.
+    expect(normalizarLead({ f: "(11) 98888-7777" })).toEqual({
+      nome: null,
+      email: null,
+      telefone: "11988887777",
+      campos: {},
+    });
+  });
+
+  it("senha e cartão são recusados mesmo mandados na mão", () => {
+    // O coletor já recusa no navegador por nome de campo. Esta é a segunda
+    // barreira, porque `_lx.lead({...})` colado na mão passa por fora dele.
+    const lead = normalizarLead({
+      e: "ok@exemplo.com",
+      x: { senha: "123456", card_number: "4111", cvv: "999", cidade: "Recife" },
+    });
+    expect(lead?.campos).toEqual({ cidade: "Recife" });
+  });
+
+  it("CPF é aceito de propósito", () => {
+    // Existe campanha cujo campo de captura é exatamente ele
+    // (`/cpf-lista-de-espera`); descartar calado repetiria o defeito do
+    // snippet em http.
+    const lead = normalizarLead({ e: "ok@exemplo.com", x: { cpf: "000.000.000-00" } });
+    expect(lead?.campos.cpf).toBe("000.000.000-00");
+  });
+
+  it("os campos extras têm teto", () => {
+    const x: Record<string, string> = {};
+    for (let i = 0; i < MAX_CAMPOS_DO_LEAD + 10; i++) x[`c${i}`] = "v";
+    const lead = normalizarLead({ e: "ok@exemplo.com", x });
+    expect(Object.keys(lead?.campos ?? {})).toHaveLength(MAX_CAMPOS_DO_LEAD);
+  });
+
+  it("evento lead sem identidade continua sendo a marca da conversão", () => {
+    // `_lx.lead()` sem argumento: a taxa visitante→lead não pode depender de o
+    // formulário ter entregado contato.
+    const ev = normalizarEvento({ ...base, t: "lead" });
+    expect(ev?.tipo).toBe("lead");
+    expect(ev?.lead).toBeNull();
+  });
+
+  it("só o tipo lead carrega identidade", () => {
+    // Um pageview com `ld` no corpo é corpo forjado — não pode virar lead.
+    const ev = normalizarEvento({ ...base, ld: { e: "vaza@exemplo.com" } });
+    expect(ev?.tipo).toBe("pageview");
+    expect(ev?.lead).toBeNull();
+  });
+
+  it("o lead chega pelo lote normal", () => {
+    const envio = normalizarEnvio({
+      k: "a".repeat(24),
+      e: [{ ...base, t: "lead", ld: { n: "Ana", e: "ANA@x.com.br", f: "(81) 99999-1234" } }],
+    });
+    expect(envio?.eventos[0]?.lead).toEqual({
+      nome: "Ana",
+      email: "ana@x.com.br",
+      telefone: "81999991234",
+      campos: {},
+    });
+  });
+
+  it("o coletor ouve submit na fase de CAPTURA", () => {
+    // Quase toda LP faz preventDefault para enviar por JS. Na fase de borbulha
+    // o evento já teria sido cancelado e nunca chegaria ao coletor.
+    const js = scriptDoColetor();
+    const i = js.indexOf('D.addEventListener("submit"');
+    expect(i).toBeGreaterThan(-1);
+    expect(js.slice(i, i + 400)).toContain("},true);");
+  });
+
+  it("o coletor não lê campo de senha nem de cartão", () => {
+    const js = scriptDoColetor();
+    expect(js).toContain('tp==="password"');
+    expect(js).toContain("senha|pass|pwd|cart|card|cvv|cvc|credit");
   });
 });

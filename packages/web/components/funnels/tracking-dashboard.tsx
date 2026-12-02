@@ -31,6 +31,7 @@ import {
   RefreshCw,
   Smartphone,
   Timer,
+  UserPlus,
   TriangleAlert,
   Users,
   X,
@@ -66,6 +67,7 @@ import {
   useSalvarCaminhos,
   useTrackingCliques,
   useTrackingConfig,
+  useTrackingLeads,
   useTrackingResumo,
 } from "@/lib/hooks/use-tracking";
 
@@ -96,6 +98,33 @@ function duracao(seg: number): string {
   const m = Math.floor(seg / 60);
   const s = seg % 60;
   return s === 0 ? `${m}m` : `${m}m ${s}s`;
+}
+
+/** Dia e hora curtos — a lista de leads é lida "quem entrou agora". */
+function quando(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/**
+ * O telefone volta a ter máscara só para LER.
+ *
+ * O banco guarda dígitos de propósito (é o que faz casar com a planilha de
+ * vendas); a formatação é da tela. Qualquer tamanho fora do padrão brasileiro
+ * sai como veio, em vez de virar um número errado bem formatado.
+ */
+function telefoneBonito(t: string): string {
+  const d = t.replace(/\D/g, "");
+  const br = d.length === 13 && d.startsWith("55") ? d.slice(2) : d;
+  if (br.length === 11) return `(${br.slice(0, 2)}) ${br.slice(2, 7)}-${br.slice(7)}`;
+  if (br.length === 10) return `(${br.slice(0, 2)}) ${br.slice(2, 6)}-${br.slice(6)}`;
+  return t;
 }
 
 function diaCurto(iso: string): string {
@@ -174,6 +203,13 @@ export function TrackingDashboard({
           </div>
           <Totais dados={resumo.data} />
           <PorDia dados={resumo.data} />
+          <Leads
+            projectId={projectId}
+            funnelId={funnelId}
+            dias={dias}
+            podeVer={podeEditar}
+            marcados={resumo.data.totais.leads}
+          />
           <PorPagina dados={resumo.data} />
           <div className="grid gap-6 lg:grid-cols-2">
             <PorOrigem dados={resumo.data} />
@@ -709,6 +745,178 @@ function PorDia({ dados }: { dados: TrackingResumo }) {
               <Bar dataKey="leads" name="leads" fill="#10b981" radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
+        </div>
+      )}
+    </Secao>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Leads captados
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Quem se inscreveu, lido direto do formulário da página.
+ *
+ * O coletor ouve o `submit` de qualquer formulário da LP e manda o que a pessoa
+ * digitou — sem tag no GTM, sem webhook, sem o expert configurar nada. É a
+ * ÚNICA parte deste tracking com dado pessoal, e isso dita duas coisas aqui: a
+ * busca é separada do resumo (nada disso viaja a cada recarga do "ao vivo") e o
+ * convidado não vê a lista — a API devolve vazia para ele, a tela só explica.
+ *
+ * A lista vem desduplicada (uma linha por pessoa, a mais RECENTE, que é a que
+ * tem o formulário corrigido), e a contagem de envios fica ao lado: reenvio é
+ * informação, não ruído a esconder.
+ */
+function Leads({
+  projectId,
+  funnelId,
+  dias,
+  podeVer,
+  marcados,
+}: {
+  projectId: string;
+  funnelId: string;
+  dias: number;
+  podeVer: boolean;
+  /** Conversões marcadas no evento — pode ser maior que `pessoas`. */
+  marcados: number;
+}) {
+  const consulta = useTrackingLeads(projectId, funnelId, dias, true);
+  const dados = consulta.data;
+
+  // As colunas extras são os campos que o formulário DAQUELA campanha tem —
+  // não há como saber antes, então saem do que chegou. Teto de 4 para a tabela
+  // não virar planilha horizontal; o resto fica no `title` da célula.
+  const extras = useMemo(() => {
+    const chaves = new Set<string>();
+    for (const l of dados?.leads ?? []) for (const k of Object.keys(l.campos)) chaves.add(k);
+    return [...chaves].slice(0, 4);
+  }, [dados]);
+
+  async function copiarEmails() {
+    const lista = (dados?.leads ?? [])
+      .map((l) => l.email)
+      .filter((e): e is string => Boolean(e))
+      .join(", ");
+    if (!lista) return;
+    try {
+      await navigator.clipboard.writeText(lista);
+      toast.success("E-mails copiados");
+    } catch (e) {
+      toast.error(erro(e));
+    }
+  }
+
+  return (
+    <Secao
+      titulo="Leads captados"
+      acao={
+        dados && dados.pessoas > 0 ? (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {nf.format(dados.pessoas)} {dados.pessoas === 1 ? "pessoa" : "pessoas"}
+              {dados.envios > dados.pessoas ? ` · ${nf.format(dados.envios)} envios` : ""}
+            </span>
+            {podeVer && dados.leads.some((l) => l.email) && (
+              <Button variant="ghost" size="sm" className="gap-1" onClick={copiarEmails}>
+                <Copy className="h-3.5 w-3.5" /> Copiar e-mails
+              </Button>
+            )}
+          </div>
+        ) : null
+      }
+    >
+      {consulta.isLoading ? (
+        <Skeleton className="h-24" />
+      ) : consulta.isError ? (
+        <div className="flex items-center gap-2 text-sm text-red-500">
+          <span>Não deu para carregar os leads.</span>
+          <Button variant="ghost" size="sm" className="gap-1" onClick={() => consulta.refetch()}>
+            <RefreshCw className="h-3.5 w-3.5" /> Tentar de novo
+          </Button>
+        </div>
+      ) : !dados || dados.pessoas === 0 ? (
+        marcados > 0 ? (
+          // O caso que importa diagnosticar: a conversão foi contada, mas
+          // nenhum contato veio junto. Quase sempre é popup que não usa
+          // `<form>` — e aí a saída é uma linha de JS, não uma tag no GTM.
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <div className="space-y-1">
+              <p className="font-medium">
+                {nf.format(marcados)} {marcados === 1 ? "conversão" : "conversões"} contada
+                {marcados === 1 ? "" : "s"}, nenhuma com contato.
+              </p>
+              <p className="text-muted-foreground">
+                O coletor lê o formulário quando a página dispara um <code>submit</code>. Se o
+                popup monta o envio em JavaScript sem <code>&lt;form&gt;</code>, ele não tem o que
+                ler — nesse caso chame{" "}
+                <code>_lx.lead({"{"}email: …, telefone: …, nome: …{"}"})</code> junto do envio.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <Vazio texto="Ninguém se inscreveu ainda. Quando alguém enviar um formulário da página, o lead aparece aqui sozinho — não precisa configurar nada." />
+        )
+      ) : !podeVer ? (
+        <Vazio
+          texto={`${nf.format(dados.pessoas)} ${dados.pessoas === 1 ? "pessoa se inscreveu" : "pessoas se inscreveram"}. A lista com nome e contato fica fora da visão de convidado.`}
+        />
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Quando</TableHead>
+                <TableHead>Nome</TableHead>
+                <TableHead>E-mail</TableHead>
+                <TableHead>Telefone</TableHead>
+                <TableHead>Página</TableHead>
+                <TableHead>Origem</TableHead>
+                {extras.map((k) => (
+                  <TableHead key={k}>{k}</TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {dados.leads.map((l) => (
+                <TableRow key={l.id}>
+                  <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                    {quando(l.criadoEm)}
+                  </TableCell>
+                  <TableCell className="text-sm">{l.nome ?? "—"}</TableCell>
+                  <TableCell className="font-mono text-xs">{l.email ?? "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                    {l.telefone ? telefoneBonito(l.telefone) : "—"}
+                  </TableCell>
+                  <TableCell className="max-w-[160px] truncate font-mono text-xs" title={l.path}>
+                    {l.path}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {l.utmSource ?? l.referrer ?? "direto"}
+                    {l.utmCampaign ? ` · ${l.utmCampaign}` : ""}
+                  </TableCell>
+                  {extras.map((k) => (
+                    <TableCell
+                      key={k}
+                      className="max-w-[140px] truncate text-xs"
+                      title={l.campos[k] ?? ""}
+                    >
+                      {l.campos[k] ?? "—"}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {dados.pessoas > dados.leads.length && (
+            <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <UserPlus className="h-3.5 w-3.5" />
+              Mostrando os {nf.format(dados.leads.length)} mais recentes de{" "}
+              {nf.format(dados.pessoas)}.
+            </p>
+          )}
         </div>
       )}
     </Secao>

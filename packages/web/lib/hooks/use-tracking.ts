@@ -128,6 +128,41 @@ export interface TrackingCliques {
   pontos: { x: number; y: number; aparelho: string; path: string }[];
 }
 
+/**
+ * Um lead que o coletor captou no `submit` do formulário.
+ *
+ * É o único lugar deste tracking com dado pessoal: ele vive em
+ * `tracking_leads`, tabela separada dos eventos. `campos` traz o resto do
+ * formulário pela chave que o HTML da LP deu a cada campo — senha e cartão são
+ * recusados no navegador e de novo no servidor, então nunca aparecem aqui.
+ */
+export interface TrackingLead {
+  id: number;
+  nome: string | null;
+  email: string | null;
+  /** Só dígitos: a máscara da LP não casa com a planilha de vendas. */
+  telefone: string | null;
+  campos: Record<string, string>;
+  path: string;
+  aparelho: string;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  utmContent: string | null;
+  referrer: string | null;
+  criadoEm: string;
+}
+
+export interface TrackingLeads {
+  periodo: { dias: number };
+  /** Linhas cruas — reenviar o formulário conta aqui. */
+  envios: number;
+  /** Pessoas distintas. É este que casa com a taxa de conversão. */
+  pessoas: number;
+  /** Desduplicada, mais recente primeiro, teto de 500. */
+  leads: TrackingLead[];
+}
+
 function base(projectId: string, funnelId: string): string {
   return `/api/projects/${projectId}/funnels/${funnelId}/tracking`;
 }
@@ -180,6 +215,28 @@ export function useTrackingCliques(
 }
 
 /**
+ * Os leads captados.
+ *
+ * Fica numa query separada do resumo porque é a única que carrega dado pessoal:
+ * assim a lista só é buscada quando a seção está na tela, e não a cada
+ * recarga automática do "ao vivo".
+ */
+export function useTrackingLeads(
+  projectId: string,
+  funnelId: string,
+  dias: number,
+  ativo: boolean,
+) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: ["tracking-leads", projectId, funnelId, dias],
+    queryFn: () => apiClient<TrackingLeads>(`${base(projectId, funnelId)}/leads?days=${dias}`),
+    staleTime: STALE_RESUMO,
+    enabled: Boolean(projectId && funnelId) && ativo,
+  });
+}
+
+/**
  * Liga o tracking, ou rotaciona a chave quando `rotacionar` é `true`.
  *
  * Ligar duas vezes NÃO troca a chave — um duplo clique não pode invalidar a tag
@@ -220,6 +277,7 @@ export function useSalvarCaminhos(projectId: string, funnelId: string) {
       qc.invalidateQueries({ queryKey: ["tracking-config", projectId, funnelId] });
       qc.invalidateQueries({ queryKey: ["tracking-resumo", projectId, funnelId] });
       qc.invalidateQueries({ queryKey: ["tracking-cliques", projectId, funnelId] });
+      qc.invalidateQueries({ queryKey: ["tracking-leads", projectId, funnelId] });
     },
   });
 }

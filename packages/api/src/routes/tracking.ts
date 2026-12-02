@@ -20,7 +20,7 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import fp from "fastify-plugin";
 import { z } from "zod";
-import { funnelStages, funnels, trackingEvents } from "../db/schema.js";
+import { funnelStages, funnels, trackingEvents, trackingLeads } from "../db/schema.js";
 import {
   baseUrlPublica,
   normalizarCaminhos,
@@ -605,6 +605,94 @@ export default fp(async function trackingRoutes(fastify) {
           y: n(r.y),
           aparelho: String(r.aparelho),
           path: String(r.path),
+        })),
+      };
+    },
+  );
+
+  /**
+   * Os leads que o coletor captou — nome, e-mail, telefone e o resto do form.
+   *
+   * `tracking_leads` é append-only (ver migration 0190): reenviar o formulário
+   * é linha nova, de propósito. A desduplicação acontece AQUI, com
+   * `DISTINCT ON` sobre e-mail → telefone → visitante, mantendo a linha mais
+   * RECENTE de cada pessoa. A mais recente e não a primeira porque é ela que
+   * tem o formulário completo: quem errou o telefone na primeira tentativa
+   * aparece com o certo.
+   *
+   * O `total` vem das linhas CRUAS, para a tela poder dizer "312 envios de 287
+   * pessoas" em vez de esconder que houve reenvio.
+   */
+  fastify.get(
+    "/api/projects/:projectId/funnels/:funnelId/tracking/leads",
+    async (request, reply) => {
+      const p = params.safeParse(request.params);
+      if (!p.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+      const q = consulta.safeParse(request.query);
+      if (!q.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+
+      const funnel = await funilDoProjeto(p.data.projectId, p.data.funnelId);
+      if (!funnel) return reply.code(404).send({ error: "Funil não encontrado" });
+
+      const id = funnel.id;
+      const desde = sql.raw(`now() - interval '${q.data.days} days'`);
+      // Mesmo filtro de campanha das outras leituras: o GTM é do domínio
+      // inteiro, então sem isto apareceria o lead de outra campanha do mesmo
+      // expert.
+      const cond = condicaoDeCaminhos(funnel.caminhos ?? [], "path");
+      const soDaCampanha = cond ? sql` AND ${cond}` : sql``;
+
+      // O convidado vê QUANTOS, nunca QUEM. Esta é a única leitura do tracking
+      // com nome, e-mail e telefone de terceiro, e barrar na tela só seria
+      // fachada — o papel decide aqui, antes de a consulta rodar.
+      const linhas =
+        request.userRole === "guest"
+          ? { rows: [] }
+          : await fastify.db.execute(sql`
+        SELECT * FROM (
+          SELECT DISTINCT ON (COALESCE(email, telefone, visitor_id))
+            id, nome, email, telefone, campos, path, aparelho,
+            utm_source, utm_medium, utm_campaign, utm_content, referrer,
+            criado_em
+          FROM ${trackingLeads}
+          WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
+          ORDER BY COALESCE(email, telefone, visitor_id), criado_em DESC
+        ) z
+        ORDER BY criado_em DESC
+        LIMIT 500
+      `);
+
+      const [contagem] = (
+        await fastify.db.execute(sql`
+          SELECT
+            COUNT(*)                                             AS envios,
+            COUNT(DISTINCT COALESCE(email, telefone, visitor_id)) AS pessoas
+          FROM ${trackingLeads}
+          WHERE funnel_id = ${id} AND criado_em >= ${desde}${soDaCampanha}
+        `)
+      ).rows as unknown as Row[];
+
+      return {
+        periodo: { dias: q.data.days },
+        /** Linhas cruas: um reenvio do mesmo formulário conta aqui. */
+        envios: n(contagem?.envios),
+        /** Pessoas distintas — é o número que casa com a taxa de conversão. */
+        pessoas: n(contagem?.pessoas),
+        /** Teto de 500 na listagem; `pessoas` continua contando o total. */
+        leads: (linhas.rows as unknown as Row[]).map((r) => ({
+          id: n(r.id),
+          nome: s(r.nome),
+          email: s(r.email),
+          telefone: s(r.telefone),
+          campos: (r.campos ?? {}) as Record<string, string>,
+          path: String(r.path),
+          aparelho: String(r.aparelho),
+          utmSource: s(r.utm_source),
+          utmMedium: s(r.utm_medium),
+          utmCampaign: s(r.utm_campaign),
+          utmContent: s(r.utm_content),
+          referrer: s(r.referrer),
+          criadoEm: r.criado_em instanceof Date ? r.criado_em.toISOString() : String(r.criado_em),
         })),
       };
     },
