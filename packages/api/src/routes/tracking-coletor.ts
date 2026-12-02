@@ -25,14 +25,16 @@
  *
  * ## SEGURANÇA: nunca logar o corpo
  *
- * O corpo não deveria ter dado pessoal (o script não manda), mas quem cola a tag
- * no GTM pode mandar qualquer coisa. Log de corpo aqui seria PII de terceiro no
- * nosso log para sempre.
+ * O corpo TEM dado pessoal desde que o coletor passou a ler o formulário
+ * enviado: nome, e-mail e telefone de quem se inscreveu vêm no evento `lead`.
+ * Log de corpo aqui — mesmo em caso de erro, mesmo em `debug` — seria PII de
+ * terceiro no nosso log para sempre. O que se loga é a mensagem do erro e a
+ * quantidade de linhas, nunca o conteúdo.
  */
 
 import { eq } from "drizzle-orm";
 import fp from "fastify-plugin";
-import { funnelStages, funnels, trackingEvents } from "../db/schema.js";
+import { funnelStages, funnels, trackingEvents, trackingLeads } from "../db/schema.js";
 import {
   type EtapaRastreada,
   chaveValida,
@@ -148,11 +150,15 @@ export default fp(async function trackingColetorRoutes(fastify) {
       if (!funnelId) return reply.code(404).send();
       if (envio.eventos.length === 0) return reply.code(204).send();
 
+      // A etapa sai do caminho, e o mesmo caminho serve ao evento e ao lead:
+      // resolve uma vez por evento em vez de duas.
+      const comEtapa = envio.eventos.map((e) => ({ e, stageId: resolverEtapa(e.path, etapas) }));
+
       try {
         await fastify.db.insert(trackingEvents).values(
-          envio.eventos.map((e) => ({
+          comEtapa.map(({ e, stageId }) => ({
             funnelId,
-            stageId: resolverEtapa(e.path, etapas),
+            stageId,
             tipo: e.tipo,
             visitorId: e.visitorId,
             sessionId: e.sessionId,
@@ -183,6 +189,45 @@ export default fp(async function trackingColetorRoutes(fastify) {
           { erro: erro instanceof Error ? erro.message : "desconhecido", n: envio.eventos.length },
           "[tracking] falha ao gravar lote",
         );
+      }
+
+      // ── Os leads, em transação própria ─────────────────────────────────
+      // Depois e em `try` separado de propósito: se a tabela grande falhar
+      // (índice em reconstrução, disco cheio), perder um `scroll` é barato —
+      // perder o lead que a pessoa acabou de digitar não é. O inverso também
+      // vale: lead recusado por CHECK não pode levar o lote de eventos embora.
+      const leads = comEtapa.filter((l) => l.e.lead !== null);
+      if (leads.length > 0) {
+        try {
+          await fastify.db.insert(trackingLeads).values(
+            leads.map(({ e, stageId }) => ({
+              funnelId,
+              stageId,
+              visitorId: e.visitorId,
+              sessionId: e.sessionId,
+              path: e.path,
+              host: e.host,
+              aparelho: e.aparelho,
+              nome: e.lead?.nome ?? null,
+              email: e.lead?.email ?? null,
+              telefone: e.lead?.telefone ?? null,
+              campos: e.lead?.campos ?? {},
+              referrer: e.referrer,
+              utmSource: e.utmSource,
+              utmMedium: e.utmMedium,
+              utmCampaign: e.utmCampaign,
+              utmContent: e.utmContent,
+              utmTerm: e.utmTerm,
+            })),
+          );
+        } catch (erro) {
+          // Mesma regra do lote: a mensagem e a quantidade, nunca o conteúdo.
+          // Aqui o conteúdo é nome e e-mail de terceiro.
+          fastify.log.error(
+            { erro: erro instanceof Error ? erro.message : "desconhecido", n: leads.length },
+            "[tracking] falha ao gravar lead",
+          );
+        }
       }
 
       return reply.code(204).send();

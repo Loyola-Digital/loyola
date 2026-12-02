@@ -6673,3 +6673,52 @@ export const trackingEvents = pgTable(
     index("idx_tracking_sessao").on(t.funnelId, t.sessionId),
   ],
 );
+
+/**
+ * O lead que o coletor viu o visitante digitar (migration 0190).
+ *
+ * À parte de `tracking_events` porque é outro bicho: evento é comportamento,
+ * descartável e em volume de centenas de milhares; lead é identidade, é o ativo
+ * da campanha e tem de sobreviver a qualquer purga de evento. O evento `lead`
+ * continua na outra tabela como MARCA — é dele que sai a taxa visitante→lead,
+ * e ele existe mesmo quando nenhum contato veio.
+ *
+ * APPEND-ONLY, como `webhook_leads`. A mesma pessoa reenviando o formulário é
+ * informação, não duplicata a corrigir: quem desduplica é a leitura, com
+ * `DISTINCT ON`. O CHECK "tem e-mail ou telefone" mora na migration.
+ */
+export const trackingLeads = pgTable(
+  "tracking_leads",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    funnelId: uuid("funnel_id")
+      .notNull()
+      .references(() => funnels.id, { onDelete: "cascade" }),
+    stageId: uuid("stage_id").references(() => funnelStages.id, {
+      onDelete: "set null",
+    }),
+    visitorId: varchar("visitor_id", { length: 36 }).notNull(),
+    sessionId: varchar("session_id", { length: 36 }).notNull(),
+    path: text("path").notNull(),
+    host: text("host"),
+    aparelho: trackingAparelhoEnum("aparelho").notNull(),
+    nome: text("nome"),
+    email: text("email"),
+    /** Só dígitos — máscara da LP não casa com a planilha de vendas. */
+    telefone: text("telefone"),
+    /** Os outros campos do formulário, pela chave que o HTML deu a eles. */
+    campos: jsonb("campos").$type<Record<string, string>>().notNull().default({}),
+    referrer: text("referrer"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    utmContent: text("utm_content"),
+    utmTerm: text("utm_term"),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_tracking_leads_funnel").on(t.funnelId, t.criadoEm),
+    // O índice de e-mail é PARCIAL (`WHERE email IS NOT NULL`) e vive só na
+    // migration: o Drizzle não declara parcial.
+  ],
+);

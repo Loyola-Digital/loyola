@@ -16,12 +16,17 @@
  *    string de UTM que alguém escreveu certo. Aqui o evento nasce com
  *    `funnelId` porque a CHAVE do script é do funil.
  *
- * ## Zero dado pessoal
+ * ## Onde entra dado pessoal, e onde NÃO entra
  *
- * Nada do que este arquivo produz tem e-mail, telefone, nome ou IP. O evento
- * `lead` é só uma MARCA ("aqui alguém se inscreveu"), para fechar a conversão
- * visitante→lead; a identidade continua em `webhook_leads`. É o que sustenta
- * first-party sem banner.
+ * `tracking_events` continua sem e-mail, telefone, nome ou IP: um evento é
+ * comportamento, e a tabela que leva 150 mil linhas num dia de pico não é lugar
+ * de identidade. O evento `lead` ali é só uma MARCA ("aqui alguém se
+ * inscreveu"), que é o que fecha a conversão visitante→lead.
+ *
+ * O que a pessoa DIGITOU no formulário vai para `tracking_leads`, tabela
+ * separada: outra retenção, outro volume, e o cruzamento com vendas depois é
+ * por e-mail. Senha e cartão nunca saem do navegador — `normalizarLead` e o
+ * coletor recusam os dois, nos dois lados.
  */
 
 import { randomBytes } from "node:crypto";
@@ -32,6 +37,21 @@ import { randomBytes } from "node:crypto";
 
 export type TipoDeEvento = "pageview" | "engajamento" | "scroll" | "clique" | "lead";
 export type Aparelho = "mobile" | "tablet" | "desktop";
+
+/**
+ * O que a pessoa digitou no formulário, já peneirado.
+ *
+ * Vive à parte do `EventoLimpo` porque vai para outra tabela: evento é
+ * comportamento, isto é identidade.
+ */
+export interface LeadLimpo {
+  nome: string | null;
+  email: string | null;
+  /** Só dígitos — o que o visitante digitou com máscara não casa com nada. */
+  telefone: string | null;
+  /** Os outros campos do formulário, pela chave que o HTML deu a eles. */
+  campos: Record<string, string>;
+}
 
 /** Um evento já validado e pronto para gravar. */
 export interface EventoLimpo {
@@ -58,6 +78,8 @@ export interface EventoLimpo {
   utmCampaign: string | null;
   utmContent: string | null;
   utmTerm: string | null;
+  /** Só no tipo `lead`, e só quando veio contato aproveitável. */
+  lead: LeadLimpo | null;
 }
 
 const TIPOS: ReadonlySet<string> = new Set([
@@ -254,7 +276,88 @@ export function normalizarEvento(cru: unknown): EventoLimpo | null {
     utmCampaign: texto(e.uc, 200),
     utmContent: texto(e.uo, 200),
     utmTerm: texto(e.ut, 200),
+    lead: tipo === "lead" ? normalizarLead(e.ld) : null,
   };
+}
+
+// ─────────────────────────────────────────────────────────────
+// O lead que o formulário entregou
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Formato de e-mail, não existência de e-mail.
+ *
+ * Serve para duas coisas, e a segunda é a que importa: o coletor ouve o
+ * `submit` na fase de CAPTURA, ou seja, antes de a página poder cancelar o
+ * envio. Um formulário que a própria validação vai recusar chega aqui igual, e
+ * sem este teste cada tentativa errada viraria um lead.
+ */
+const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+
+export function emailLimpo(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const e = v.trim().toLowerCase();
+  // 254 é o teto do envelope SMTP; abaixo de 6 não cabe `a@b.co`.
+  if (e.length < 6 || e.length > 254) return null;
+  return RE_EMAIL.test(e) ? e : null;
+}
+
+/**
+ * Telefone reduzido a dígitos.
+ *
+ * A máscara é decoração da LP: `(11) 99999-9999` e `+5511999999999` são a mesma
+ * pessoa, e guardar os dois jeitos é como o cruzamento com a planilha de vendas
+ * deixa de casar. 8 dígitos = fixo sem DDD, 15 = teto do E.164.
+ */
+export function telefoneLimpo(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const d = v.replace(/\D/g, "");
+  return d.length >= 8 && d.length <= 15 ? d : null;
+}
+
+/** Teto de campos extras. Formulário de captura com mais que isso é cadastro. */
+export const MAX_CAMPOS_DO_LEAD = 20;
+
+/**
+ * O que NUNCA é guardado, mesmo que o formulário mande.
+ *
+ * Senha e cartão não têm uso nenhum aqui e são o tipo de dado que transforma um
+ * vazamento em incidente. O coletor já recusa os dois no navegador; esta é a
+ * segunda barreira, porque quem cola `_lx.lead({...})` na mão passa por fora
+ * dele. CPF é permitido de propósito: existe campanha cujo campo de captura é
+ * exatamente ele (`/cpf-lista-de-espera`), e descartar calado seria o mesmo
+ * defeito que o snippet em http.
+ */
+const CAMPO_PROIBIDO = /senha|pass|pwd|cart|card|cvv|cvc|credit|secret|token/i;
+
+/**
+ * O corpo `ld` de um evento `lead` virando `LeadLimpo`.
+ *
+ * Devolve `null` sem e-mail válido NEM telefone: sem contato não é lead, é
+ * formulário de busca, cupom, ou uma tentativa que a validação da página vai
+ * recusar. O evento `lead` continua gravado nesse caso — a marca da conversão
+ * não depende de a identidade ter vindo.
+ */
+export function normalizarLead(cru: unknown): LeadLimpo | null {
+  if (!cru || typeof cru !== "object") return null;
+  const l = cru as Record<string, unknown>;
+
+  const email = emailLimpo(l.e);
+  const telefone = telefoneLimpo(l.f);
+  if (!email && !telefone) return null;
+
+  const campos: Record<string, string> = {};
+  if (l.x && typeof l.x === "object" && !Array.isArray(l.x)) {
+    for (const [chaveCrua, valorCru] of Object.entries(l.x as Record<string, unknown>)) {
+      if (Object.keys(campos).length >= MAX_CAMPOS_DO_LEAD) break;
+      const chave = texto(chaveCrua, 60);
+      const valor = texto(valorCru, 300);
+      if (!chave || !valor || CAMPO_PROIBIDO.test(chave)) continue;
+      campos[chave] = valor;
+    }
+  }
+
+  return { nome: texto(l.n, 120), email, telefone, campos };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -551,11 +654,53 @@ add(o);
 }catch(x){}
 },true);
 
-/* ── Gancho para o GTM ──
-   \`_lx.lead()\` na tag de envio de formulário fecha a conversão visitante→lead.
-   NÃO recebe e-mail nem telefone: esta tabela não guarda dado pessoal, a
-   identidade do lead continua entrando pelo webhook de leads. */
-W._lx={lead:function(){add(base("lead"),true);},versao:1};
+/* ── Lead: o formulário preenchido, sem configurar nada ──
+   Ouve \`submit\` em QUALQUER formulário da página, na fase de captura. Captura
+   e não borbulha porque quase toda LP faz \`preventDefault()\` para enviar por
+   JS — na fase de borbulha o evento já teria sido cancelado e nunca chegaria
+   aqui. O preço é ouvir também a tentativa que a validação da página vai
+   recusar, e é por isso que só conta quem trouxe e-mail ou telefone de
+   verdade.
+   Os campos saem por heurística de \`type\`/\`name\`/\`id\`/\`autocomplete\`/
+   \`placeholder\`, porque o HTML da LP é de outra pessoa e muda a cada variação.
+   Senha e cartão são recusados aqui e de novo no servidor. */
+var LEADS=0,RE_MAIL=/^[^\\s@]+@[^\\s@]+\\.[a-z]{2,}$/i;
+function dig(v){return v?((""+v).replace(/\\D/g,"")).length:0;}
+function campos(f){
+var o={n:null,e:null,f:null,x:{}},n=0,els=f.querySelectorAll("input,select,textarea");
+for(var i=0;i<els.length&&i<80;i++){
+var el=els[i],tp=((el.type||el.tagName||"")+"").toLowerCase();
+if(tp==="password"||tp==="hidden"||tp==="submit"||tp==="button"||tp==="reset"||tp==="file")continue;
+if((tp==="checkbox"||tp==="radio")&&!el.checked)continue;
+var v=(el.value==null?"":""+el.value).replace(/\\s+/g," ").trim();
+if(!v)continue;v=v.slice(0,300);
+var k=((el.name||"")+" "+(el.id||"")+" "+(el.getAttribute("autocomplete")||"")+" "+(el.getAttribute("placeholder")||"")).toLowerCase();
+if(/senha|pass|pwd|cart|card|cvv|cvc|credit/.test(k))continue;
+if(!o.e&&(tp==="email"||/mail/.test(k))){o.e=v;continue;}
+if(!o.f&&(tp==="tel"||/phone|tel|whats|celular|fone|mobile/.test(k))){o.f=v;continue;}
+if(!o.n&&/nome|name|given|fname/.test(k)&&!/user|login|last|sobre/.test(k)){o.n=v;continue;}
+if(n<20){o.x[((el.name||el.id||("campo"+i))+"").slice(0,60)]=v;n++;}}
+/* Campo sem nome, id nem placeholder existe, e aí só o formato acha o e-mail. */
+if(!o.e){for(var c in o.x){if(RE_MAIL.test(o.x[c])){o.e=o.x[c];delete o.x[c];break;}}}
+return o;}
+function envia(d){if(LEADS>=3)return;LEADS++;var o=base("lead");if(d)o.ld=d;add(o,true);}
+D.addEventListener("submit",function(e){
+try{
+var f=e.target;if(!f||f.nodeName!=="FORM")return;
+var d=campos(f);
+if(!RE_MAIL.test(d.e||"")&&dig(d.f)<8)return;
+envia(d);
+}catch(x){}
+},true);
+
+/* ── Gancho manual ──
+   Para o popup que não usa \`<form>\` nenhum, ou que monta o envio em JS puro.
+   Aceita os mesmos campos em nome curto ou longo:
+   \`_lx.lead({email:"...",telefone:"...",nome:"..."})\`. Sem argumento conta só a
+   conversão, sem identidade. */
+W._lx={lead:function(d){
+envia(d&&typeof d==="object"?{n:d.n||d.nome||null,e:d.e||d.email||null,f:d.f||d.telefone||d.tel||null,x:d.x||null}:null);
+},versao:2};
 }catch(e){}
 })();
 `;
