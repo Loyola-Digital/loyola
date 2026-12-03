@@ -14,6 +14,8 @@ import {
   acharColunaDeIngresso,
   acharColunaDeNome,
   acharColunaDeTelefone,
+  colunasDeEmail,
+  colunasDeTelefone,
 } from "../services/colunas-da-pesquisa.js";
 
 /** O cabeçalho real da Pesquisa-Aplicação (recortado). */
@@ -181,5 +183,42 @@ describe("mapeamento que aponta para coluna vazia", () => {
     expect(acharColunaDeEmail(headers, "Digite o e-mail de compra, por favor:", umContraCinco)).toBe(3);
     const umContraSeis = [...umContraCinco, ["cad5@x.com", "", "", "", "", ""]];
     expect(acharColunaDeEmail(headers, "Digite o e-mail de compra, por favor:", umContraSeis)).toBe(0);
+  });
+});
+
+describe("Story 18.105 — colunasDeEmail / colunasDeTelefone (o identificador lido linha a linha)", () => {
+  // O par real da Captação Paga (03/12/2026): o e-mail e o telefone do link
+  // (campos ocultos, mapeados) e as perguntas do formulário.
+  const headers = ["email", "phone", "Faixa", "Agora seu e-mail de cadastro", "E o seu WhatsApp com DDD"];
+  const linhas = [
+    ...Array.from({ length: 12 }, (_, i) => [`link${i}@x.com`, `4199999000${i % 10}`, "A", "", ""]),
+    ["", "", "A", "form@x.com", "41 98888-7777"],
+    ["", "", "D", "form2@x.com", "41 97777-6666"],
+  ];
+
+  it("a escolhida de `acharColunaDeEmail` vem primeiro; depois as outras de e-mail, na ordem da planilha", () => {
+    expect(acharColunaDeEmail(headers, "email", linhas)).toBe(0);
+    expect(colunasDeEmail(headers, "email", linhas)).toEqual([0, 3]);
+  });
+
+  it("telefone: idem (whatsapp/telefone/celular)", () => {
+    // "phone" não passa no critério do cabeçalho, mas é a mapeada — vem primeiro.
+    expect(colunasDeTelefone(headers, "phone", linhas)).toEqual([1, 4]);
+  });
+
+  it("quando a escolhida é a busca por nome, ela não se repete na lista", () => {
+    const hs = ["Qual é o seu e-mail", "Nome", "E-mail de compra"];
+    expect(colunasDeEmail(hs)).toEqual([0, 2]);
+    expect(colunasDeEmail(hs, "E-mail de compra")).toEqual([2, 0]);
+  });
+
+  it("sem nenhuma coluna de e-mail: lista vazia", () => {
+    expect(colunasDeEmail(["Nome", "Telefone"], "email")).toEqual([]);
+    expect(colunasDeTelefone(["Nome", "E-mail"])).toEqual([]);
+  });
+
+  it("não muda a escolha de `acharColunaDeEmail` (o primeiro da lista é sempre ela)", () => {
+    expect(colunasDeEmail(HEADERS, "email")[0]).toBe(acharColunaDeEmail(HEADERS, "email"));
+    expect(colunasDeTelefone(HEADERS)[0]).toBe(acharColunaDeTelefone(HEADERS));
   });
 });

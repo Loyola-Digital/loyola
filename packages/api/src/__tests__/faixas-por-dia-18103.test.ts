@@ -290,6 +290,8 @@ describe("Story 18.103 — rota faixas-por-dia", () => {
       desde: "2026-11-01",
       ate: "2026-11-30",
       configurado: true,
+      // Story 18.105 (AC8): campo aditivo — de onde veio a lista. Nenhum número muda.
+      fonte: "leads",
       porDia: [
         { dia: "2026-11-10", ab: 2, d: 0 },
         { dia: "2026-11-12", ab: 0, d: 1 },

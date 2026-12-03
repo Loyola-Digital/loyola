@@ -19,6 +19,21 @@
  *   que casar com o lead. No lado dos leads, vale o primeiro registro da
  *   planilha com aquele e-mail ou telefone, como na web. Se esse primeiro dia
  *   cai antes da janela, a pessoa não entra no período (consequência aceita).
+ * - **Zero só quando existe lista contra a qual casar; lista vazia → `motivo`**
+ *   (Story 18.105, AC1/AC3/AC7). A rota não chama `contarFaixasPorDia` com a
+ *   lista vazia: sem lista não há contra o que casar, e a célula é "—" com o
+ *   motivo (`motivoDaListaDeLeads` / `motivoDaListaDeCompradores`), não 0.
+ *
+ * ## Story 18.105 — de onde vem a lista (`fonte`)
+ *
+ * - **`leads`** (toda etapa que não é `paid`): a planilha de leads, como acima.
+ * - **`compradores`** (Captação Paga, P-1/P-3 do gestor): quem responde a
+ *   pesquisa é o comprador do ingresso. A lista são os compradores únicos da
+ *   etapa (`compradoresUnicosDaEtapa`, a MESMA conta da coluna "Ingressos
+ *   únicos"), no dia do ingresso único, mesmo que a etapa tenha planilha de
+ *   leads. A venda manual fica fora (a coluna não a mostra), e o casamento se
+ *   reduz ao e-mail: a fonte de vendas não tem telefone. Esta função não muda —
+ *   ela não sabe de onde vem a lista.
  *
  * Função pura: sem banco, sem planilha, sem relógio.
  */
@@ -162,20 +177,95 @@ export function leadsDasPlanilhasUnidas(
 
 /**
  * Junta a faixa de cada linha (`classificarLeads`) com o e-mail e o telefone da
- * mesma linha da pesquisa. Os índices das colunas vêm de `acharColunaDeEmail` /
- * `acharColunaDeTelefone`, como no envio ao Meta (`lead-capi-envio.ts`).
+ * mesma linha da pesquisa.
+ *
+ * Cada identificador aceita uma coluna ou uma LISTA de colunas em ordem de
+ * preferência (`colunasDeEmail` / `colunasDeTelefone`): vale, linha a linha, a
+ * primeira célula preenchida. A pesquisa pode ter o e-mail do link e o e-mail
+ * da pergunta do formulário em colunas diferentes, cada linha preenchendo um
+ * só (Story 18.105, correção de 03/12/2026). Com a escolhida primeiro, a linha
+ * que tem as duas lê a escolhida — o mesmo valor de antes.
  */
 export function respostasComFaixa(
   rows: readonly string[][],
   classificados: readonly { linha: number; faixa: string | null }[],
-  iEmail: number,
-  iTelefone: number,
+  iEmail: number | readonly number[],
+  iTelefone: number | readonly number[],
 ): RespostaComFaixa[] {
-  const celula = (row: readonly string[] | undefined, i: number) =>
-    row && i >= 0 ? (row[i] ?? "").trim() : "";
+  const colunasDoEmail = typeof iEmail === "number" ? [iEmail] : iEmail;
+  const colunasDoTelefone = typeof iTelefone === "number" ? [iTelefone] : iTelefone;
+  const primeiraPreenchida = (row: readonly string[] | undefined, colunas: readonly number[]): string => {
+    if (!row) return "";
+    for (const i of colunas) {
+      const valor = i >= 0 ? (row[i] ?? "").trim() : "";
+      if (valor) return valor;
+    }
+    return "";
+  };
   return classificados.map((c) => ({
-    email: celula(rows[c.linha], iEmail),
-    telefone: celula(rows[c.linha], iTelefone),
+    email: primeiraPreenchida(rows[c.linha], colunasDoEmail),
+    telefone: primeiraPreenchida(rows[c.linha], colunasDoTelefone),
     faixa: c.faixa,
   }));
+}
+
+// ─────────────────────────────────────────────────────────────
+// Story 18.105 — a lista vazia vira `motivo`, e a lista da Captação Paga
+// ─────────────────────────────────────────────────────────────
+
+/** De onde veio a lista contra a qual as respostas são casadas (AC8). */
+export type FonteDaLista = "leads" | "compradores";
+
+/** AC1 — etapa (não Paga) sem planilha `leads` e sem planilha vinculada. */
+export const MOTIVO_SEM_PLANILHA_DE_LEADS =
+  "Etapa sem planilha de leads para casar as respostas da pesquisa. Vincule a planilha de leads na aba Planilhas.";
+/** AC1 — planilha lida, mas vazia ou com todas as linhas fora do recorte de campanha. */
+export const MOTIVO_PLANILHA_SEM_LEADS = "A planilha de leads da etapa não tem leads no recorte da etapa.";
+/** AC7 — Paga sem planilha de vendas `capture` e sem Kiwify. */
+export const MOTIVO_SEM_FONTE_DE_VENDAS =
+  "Etapa sem vendas de ingresso (planilha de vendas ou Kiwify) para casar as respostas da pesquisa.";
+/** AC7 — fonte lida, sem nenhum comprador com e-mail no período (inclui a etapa só com venda manual). */
+export const MOTIVO_FONTE_SEM_COMPRADOR = "A fonte de vendas da etapa não tem ingressos com e-mail no período.";
+/** AC7 — a fonte lança erro, ou todas as planilhas da fonte falham. */
+export const MOTIVO_VENDAS_FALHARAM = "Não foi possível ler as vendas da etapa.";
+
+/**
+ * AC1 — o motivo da lista de leads vazia, ou `null` quando há lista para casar
+ * (e aí zero é zero, AC2).
+ */
+export function motivoDaListaDeLeads(entrada: {
+  temPlanilha: boolean;
+  leads: readonly LeadDaEtapa[];
+}): string | null {
+  if (!entrada.temPlanilha) return MOTIVO_SEM_PLANILHA_DE_LEADS;
+  if (entrada.leads.length === 0) return MOTIVO_PLANILHA_SEM_LEADS;
+  return null;
+}
+
+/** AC7 — o espelho do AC1 na Captação Paga. */
+export function motivoDaListaDeCompradores(entrada: {
+  fontes: number;
+  fontesComFalha: number;
+  leads: readonly LeadDaEtapa[];
+}): string | null {
+  if (entrada.fontes === 0) return MOTIVO_SEM_FONTE_DE_VENDAS;
+  if (entrada.fontesComFalha >= entrada.fontes) return MOTIVO_VENDAS_FALHARAM;
+  if (entrada.leads.length === 0) return MOTIVO_FONTE_SEM_COMPRADOR;
+  return null;
+}
+
+/**
+ * AC4 — os compradores únicos da etapa como "leads" para `contarFaixasPorDia`:
+ * um por comprador com e-mail cuja captura única NÃO é manual (a coluna
+ * "Ingressos únicos" é `pago + org + semTrack`), `telefone: ""` (a fonte de
+ * vendas não tem telefone) e o dia do ingresso único. Comprador sem dia fica
+ * com `dia: null` (a contagem já o ignora). A lista já tem um registro por
+ * e-mail, então o "primeiro registro vence" da contagem não muda nada.
+ */
+export function leadsDosCompradores(
+  compradores: readonly { email: string; dia: string | null; origem: "pago" | "org" | "semTrack" | "manual" }[],
+): LeadDaEtapa[] {
+  return compradores
+    .filter((c) => c.origem !== "manual" && c.email.trim() !== "")
+    .map((c) => ({ email: c.email, telefone: "", dia: c.dia }));
 }

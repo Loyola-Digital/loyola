@@ -1,0 +1,179 @@
+schema: 1
+story: '18.105'
+story_title: 'Leads A+B e Leads D na Captação Paga pelo comprador do ingresso, e "—" (não 0) quando não há lista de leads para casar'
+gate: PASS
+status_reason: 'Re-check depois da correção do gestor no próprio PR #1110 (c2ded7f4): na `faixas-por-dia`, o e-mail e o telefone da pesquisa passam a ser lidos linha a linha (a coluna escolhida primeiro e, vazia naquela linha, a próxima candidata). O QA conferiu o delta no código, rodou testes, typecheck e lint, aplicou 12 mutações (9 caem; as 3 que sobrevivem são low, TEST-003) e reexecutou a conferência em produção pela rota real: 02/12 A+B 4 / D 1, 03/12 A+B 1 / D 2, total A+B 5 / D 3; 14 respostas, 13 casadas, 1 semLead (a faixa B reembolsada, fora pela decisão do gestor). O resultado bate com a contagem manual do gestor (A3 B3 C5 D3, menos a B reembolsada). `acharColunaDe*` e os outros chamadores não mudam. Contrato continua 67. Novos itens só low: TEST-003 e REL-001. Gate anterior (sobre 8d357b11): AC1–AC8 atendidos e AC9 (a)–(h), (j), (k) com teste. O ponto de maior risco era a extração do `sales-data`, e o QA a provou de forma independente: a rota antiga (08d25ea3) e a nova devolvem o mesmo corpo, byte a byte, com `debug=1`, em 12.800 comparações (200 fixtures aleatórias × 4 tipos de etapa × 4 subtypes × 4 recortes de `days`), mais uma fixture de empate de data. Na Paga, os compradores da lista somam por dia exatamente `pago + org + semTrack` do `sales-data` antigo. Ficam só itens low: o fio dos argumentos da chamada na rota de faixas (TEST-001), o empate de data sem teste (TEST-002), funções de domínio num arquivo de rota (MNT-001) e a conferência pós-deploy (OPS-001).'
+reviewer: 'Quinn'
+updated: '2026-12-03T18:30:00Z'
+pr: '#1110'
+branch: 'feat/18.105-leads-por-faixa-captacao-paga (sobre origin/main 08d25ea3)'
+commits: ['8d357b11', 'c2ded7f4']
+previous_gate: 'PASS (2026-12-03T16:30:00Z, sobre 8d357b11; só low: TEST-001, TEST-002, MNT-001, PERF-001, DOC-001, OPS-001)'
+coderabbit_status: 'SKIPPED (CLI não instalada no macOS, `coderabbit` fora do PATH; a CLI só roda em WSL/Windows, prática desde a 18.54)'
+
+checks:
+  code_review: 'PASS — a extração copia o trecho do handler sem mudar a regra: leitura, `days`, reembolso, retry por `transactionId`, camada 2 e manuais em `lerVendasDaEtapa`; `considerCaptura` e fechamento em `fecharIngressosUnicos`, na mesma ordem (linhas do `emailMap` com as recompras, depois as manuais). O handler não muta `emailMap` entre a leitura e o fechamento. `catch { continue; }` preservado, agora contando `fontesComFalha` (campo interno, fora da resposta). A saída antecipada `semLinhaDePlanilha` é a mesma condição de antes. Na rota de faixas, `stageType` vem na mesma consulta do `getStage`, a Paga não lê `funnel_spreadsheets` (P-3) e a guarda de lista vazia devolve `motivo` sem chamar a contagem.'
+  unit_tests: 'PASS — rodados pelo QA: API 18.105 + 18.103 35/35 (21 + 14), web 18.105 + 18.103 32/32 (16 + 16). Reversões declaradas pelo dev conferidas por amostragem e somadas às do QA (ver mutations_by_qa): 15 de 18 caem. As 3 que sobrevivem estão em TEST-001 e TEST-002.'
+  acceptance_criteria: 'PASS — AC1–AC8 no código, com os textos dos motivos e tooltips iguais aos da story. AC9 (i) é a conferência na tela depois do deploy (T5, OPS-001).'
+  no_regressions: 'PASS — API 5630/5640, rodada pelo QA. As 10 falhas são as de ambiente de sempre (instagram, instagram-routes, projects, schema, funnel-stages-lead-inputs), em arquivos que o diff não toca. Web 2850/2850 com `--testTimeout=60000`. O `sales-data` ficou idêntico nas 12.800 comparações.'
+  performance: 'PASS — na Paga, a rota de faixas lê a planilha de vendas de novo, mas o cache de 30 s do `readSheetData` cobre os hooks da mesma tela. O caminho de saída antecipada do `sales-data` passou a fazer uma consulta de `manual_sales` a mais antes de sair (custo desprezível, PERF-001 informativo).'
+  security: 'PASS — mesmo controle de acesso (`getProjectAccess` + `getStage`). A lista de compradores com e-mail fica em memória na API; a resposta só tem contagens (AC9 (g) testado). `days` 1–3650 e `ate` validados pelo zod.'
+  documentation: 'PASS — cabeçalhos da regra na API e na web (AC3), entrada v67 no `contract.ts`, Dev Agent Record com T0, reversões e as duas AUTO-DECISIONs.'
+  api_contract: 'PASS — campo aditivo `fonte` na resposta de `faixas-por-dia` → `API_CONTRACT_VERSION` 66 → 67, com a linha de histórico. A `origin/main` (08d25ea3) está em 66, e a branch sai dela.'
+
+recheck_2026_12_03_c2ded7f4:
+  escopo: 'Só o delta `git diff aa1b480e..c2ded7f4`: `services/colunas-da-pesquisa.ts`, `utils/faixas-por-dia.ts`, `routes/lead-scoring.ts` (2 linhas), 2 arquivos de teste e a story. Nada em `packages/shared` nem em `packages/web`.'
+  pedido: 'Gestor (Danilo), 2026-12-03: corrigir no próprio PR #1110; compra reembolsada NÃO conta (a regra fica). Etapa `a4b121bf-…` conferida à mão pelo gestor: 14 respostas (A3 B3 C5 D3), todas de compradores; 2 com e-mail só em "Agora seu e-mail de cadastro".'
+  anti_hallucination:
+    - 'CONFIRMADO `colunas-da-pesquisa.ts:98-108`: `ehCabecalhoDeEmail` / `ehCabecalhoDeTelefone` têm o mesmo texto dos lambdas antigos (diff lido linha a linha). `acharColunaDeEmail` (`:94`) e `acharColunaDeTelefone` (`:182`) só trocam o lambda pela função; o comportamento é o mesmo.'
+    - 'CONFIRMADO `colunas-da-pesquisa.ts:113-120`: `escolhidaEDepoisAsOutras` põe a escolhida primeiro e as outras do mesmo critério na ordem da planilha, sem repetir a escolhida; com escolhida -1, só as outras (que também ficam vazias, porque a busca por nome não achou nenhuma).'
+    - 'CONFIRMADO `colunas-da-pesquisa.ts:140-152`: `colunasDeEmail` / `colunasDeTelefone` chamam `acharColunaDe*` com os mesmos argumentos (`mapeada`, `linhas`).'
+    - 'CONFIRMADO `faixas-por-dia.ts:189-210`: `respostasComFaixa` aceita `number | readonly number[]`; linha a linha vale a primeira célula preenchida (com `trim`); `number` continua funcionando (a 18.103 passa `0, 1`).'
+    - 'CONFIRMADO `lead-scoring.ts:1911-1916`: a rota passa as listas para e-mail e telefone, na Paga e na Gratuita.'
+    - 'CONFIRMADO por `git grep`: os outros chamadores de `acharColunaDe*` (`lead-capi-envio.ts:150-151`, `stage-event-config.ts:490, 595, 601, 1140, 1148`) não foram tocados; o único chamador de `respostasComFaixa` e de `colunasDe*` fora dos testes é a rota.'
+    - 'CONFIRMADO: contrato continua 67. A forma da resposta é a mesma (mesmos campos); só mudam os números de `respostas`/`casadas` e o `porDia`.'
+  auto_decision_telefone:
+    decisao: '@dev: aplicar o mesmo ao telefone.'
+    veredito: 'ACEITA. O defeito é o mesmo (par `phone` mapeado / "E o seu WhatsApp com DDD"), e a Gratuita casa pelo telefone quando o e-mail não casa. Na Paga o telefone não tem efeito, porque a lista de compradores não tem telefone. O risco de ler lixo é baixo: `phoneTail` exige 8 dígitos, então uma resposta "Sim" numa pergunta sobre WhatsApp não vira identificador. O teste da Gratuita (`faixas-compradores-18105.test.ts:633`) cobre o fio, e a mutação R1 o derruba.'
+  efeito_na_gratuita: 'A correção do e-mail também vale para a Gratuita, porque a rota é a mesma. Só as linhas com a coluna escolhida vazia ganham identificador, e numa linha com as duas preenchidas o valor lido é o mesmo de antes. Então os números da Gratuita só podem subir em `respostas`/`casadas`, nunca trocar uma resposta já casada de lead. Nenhuma etapa Gratuita foi conferida em produção (não havia pedido); fica registrado em OPS-001.'
+  rodado_pelo_qa:
+    testes_focados: 'API colunas-da-pesquisa + faixas-compradores-18105 + faixas-por-dia-18103: 68/68.'
+    suite_api: '5641/5651. As 10 falhas são as de ambiente de sempre (funnel-stages-lead-inputs 3, instagram-routes 1, instagram 1, projects 3, schema 2), em arquivos fora do diff. Antes do delta eram 5630/5640: +11 testes, as mesmas 10 falhas.'
+    typecheck: 'api `tsc --noEmit` limpo.'
+    lint: '`eslint src/` na api com exit 0.'
+    web: 'Não rodada pelo QA: o delta não toca `packages/web` nem `packages/shared` (`git diff --stat`).'
+  mutations_by_qa:
+    note: 'Aplicadas com perl e restauradas por cópia do original. Cada execução exigiu a linha "Tests N" (4 arquivos: colunas, 18105, 18103, campaign-breakdown, 80 testes). `git diff --quiet` nos 3 arquivos no fim.'
+    results:
+      - 'C1 `escolhidaEDepoisAsOutras` devolve só a escolhida → 5 falhas'
+      - 'C2 ordem invertida (`[...outras, escolhida]`) → 4 falhas'
+      - 'C3 a escolhida se repete na lista → 2 falhas'
+      - 'C4 telefone com o critério do e-mail → 4 falhas'
+      - 'C5 `colunasDeEmail` sem passar `linhas` a `acharColunaDeEmail` → SOBREVIVE (TEST-003)'
+      - 'F1 vale a ÚLTIMA célula preenchida, não a primeira → 3 falhas'
+      - 'F2 sem `trim` na célula → SOBREVIVE (TEST-003)'
+      - 'F3 só a primeira coluna da lista → 3 falhas'
+      - 'F4 telefone lido das colunas do e-mail → 8 falhas'
+      - 'R1 rota: telefone revertido para uma coluna (`.slice(0, 1)`) → 2 falhas'
+      - 'R2 rota: e-mail revertido para uma coluna → 2 falhas'
+      - 'R3 rota: `mapeamento.email` ignorado (`undefined`) → SOBREVIVE (TEST-003)'
+  conferencia_em_producao:
+    metodo: 'O script só leitura do @dev (`conf-linha-a-linha-18105.mts`, no scratchpad da sessão, fora do repo), lido pelo QA antes de rodar: só `select` e `GET` via `app.inject` na rota real `leadScoringRoutes`, com o banco de produção. A saída tem só cabeçalhos de coluna e contagens; o corpo foi testado contra `/@|\d{8,}/`.'
+    resultado: 'Etapa paid, 14 respostas. E-mail: antes `email`; agora `email` → "Agora seu e-mail de cadastro". Telefone: antes `phone`; agora `phone` → "E o seu WhatsApp com DDD". `days=3`, `ate=2026-12-03`: HTTP 200, `fonte: compradores`, 02/12 A+B 4 / D 1, 03/12 A+B 1 / D 2, total A+B 5 / D 3, respostas 14, casadas 13, semLead 1, sem PII. `days=30`: o mesmo. Bate com o @dev e com a conta do gestor (A3 + B3 = 6, menos a B reembolsada = 5; D 3).'
+  checks_recheck:
+    code_review: 'PASS — mudança pequena e localizada; extração dos critérios sem mudar o texto; ordem de preferência explícita e testada.'
+    unit_tests: 'PASS — +11 testes (5 + 6), com reversão no fio da rota para a Paga e a Gratuita. 9 de 12 mutações caem; as 3 que sobrevivem são low (TEST-003).'
+    acceptance_criteria: 'PASS — os ACs não mudaram. A correção faz o AC4 (casar a resposta com o comprador por e-mail) valer também para a resposta cujo e-mail está na pergunta do formulário.'
+    no_regressions: 'PASS — suíte API com as mesmas 10 falhas de ambiente; `acharColunaDe*` sem mudança de comportamento para os outros chamadores.'
+    performance: 'PASS — um `flatMap` sobre os cabeçalhos e, por linha, um laço sobre 1–3 colunas.'
+    security: 'PASS — resposta só com contagens; os testes novos da rota conferem `not.toMatch(/@|98765/)`.'
+    documentation: 'PASS — "Correção de 03/12/2026" no Dev Agent Record, com as decisões do gestor, a AUTO-DECISION do telefone, o efeito colateral e a tabela antes × depois; File List e linha de base da T5 atualizadas.'
+    api_contract: 'PASS — continua 67; a forma da resposta não muda.'
+  meta_api_impact: { adds_meta_calls: 'NO', notes: 'O delta não toca `lead-capi-envio.ts` nem nenhuma chamada ao Meta; `acharColunaDe*` do envio ao Meta segue igual.' }
+
+auto_decisions_julgadas:
+  - decisao: '@dev (1): `fonte: "leads"` acrescentado à expectativa de corpo inteiro de um teste da 18.103.'
+    veredito: 'ACEITA. O AC8 exige o campo em toda resposta configurada, então o `toEqual` do corpo inteiro cairia de qualquer jeito. A edição é de uma linha, aditiva, e nenhum número mudou (diff conferido). A letra do AC9 (f) só previa o ajuste do mock; fica a nota DOC-001 para o @po.'
+  - decisao: '@dev (2): regra da Paga com API antiga numa função pura `estadoNaEtapa` em volta do hook, e não num parâmetro do hook.'
+    veredito: 'ACEITA. O fio está testado: tirar `estadoNaEtapa` do `LaunchDashboard` derruba 1 teste (W3), deixá-la inerte derruba 2 (W1). O teste de fio da 18.103 continuou sem mudança.'
+  - decisao: '@po: venda manual fora da lista; Paga com API antiga = "—".'
+    veredito: 'Implementadas como escritas e testadas (j, k).'
+
+equivalence_proof_by_qa:
+  method: 'Cópia temporária da `stage-sales-data.ts` de 08d25ea3 registrada num Fastify, a atual em outro, os dois com o mesmo banco e as mesmas planilhas falsos e o relógio fixo. Comparação de `statusCode` e do corpo cru (`?debug=1`). Na Paga com `capture`, `compradoresUnicosDaEtapa(...).ingressosUnicosByDay` foi comparado com o do `sales-data` antigo, e os compradores não manuais por dia com `pago + org + semTrack`. Arquivos temporários removidos; `git status` de `packages/` limpo no fim. O script ficou no scratchpad da sessão, fora do repo.'
+  fixtures: '200 sementes: 5–45 linhas por planilha com duplicata exata (retry), `transactionId` vazio, e-mail vazio ou com caixa e espaços, produto ingresso/bump/outro/vazio em caixas variadas, status paid/refunded/chargeback/pending/vazio, data dd/mm, ISO, lixo e vazia, UTMs pago/orgânico/placeholder, preço em vários formatos; 0–5 manuais com e sem e-mail, reembolsadas, de bump, sem produto e com valor inválido; variantes sem planilha, com duas planilhas, com uma das duas falhando, planilha vazia, sem manual e mapping sem `transactionId`; `orderBumpProducts` e `productTypes` variados.'
+  results: '12.800 comparações iguais (8.144 com dados, 5.396 com `ingressosUnicosByDay` não vazio); 800 conferências da lista da Paga (1.513 compradores), todas iguais. Fixture de empate (mesmo e-mail, mesma data, UTMs diferentes; manual empatada com a planilha): igual.'
+  controle: 'Mutantes do QA na função extraída e no handler (M1–M7 abaixo) contra o harness e a suíte do dev: 6 de 7 caem. O M3 (empate) só caiu depois da fixture de empate, que a suíte do dev não tem (TEST-002).'
+
+mutations_by_qa:
+  note: 'Aplicadas com perl e restauradas por cópia do original; cada execução exigiu a linha "Tests N"; `git diff --quiet` nos arquivos no fim.'
+  results:
+    - 'M1 extração: `considerCaptura` sem o filtro de order bump → 6 falhas'
+    - 'M2 handler: `fecharIngressosUnicos(linhasQueContam, …)` (recompra fora do único) → 4 falhas'
+    - 'M3 extração: empate `>=` no `newer` → SOBREVIVE à suíte do dev; cai na fixture de empate do QA (TEST-002)'
+    - 'M4 extração: linha paid de `transactionId` reembolsado não sai → 5 falhas'
+    - 'M5 extração: sem o retry-guard → 1 falha'
+    - 'M6 extração: saída antecipada ignorando `vendasReembolsadas` → 1 falha'
+    - 'M7 composição: `compradoresUnicosDaEtapa` sem a saída antecipada → 2 falhas'
+    - 'A1 rota: sem a guarda `if (motivo) return` → 7 falhas'
+    - 'A2 rota: `subtypes: ["sales"]` na chamada → SOBREVIVE (TEST-001)'
+    - 'A3 rota: `days: undefined` na chamada → SOBREVIVE, sem efeito na tela (TEST-001)'
+    - 'A4 rota: `ehPaga = false` → 9 falhas'
+    - 'A5 rota: `stageType: "sales"` na chamada → SOBREVIVE (TEST-001)'
+    - 'W1 web: `estadoNaEtapa` inerte → 2 falhas'
+    - 'W2 web: só `fonte: "leads"` explícita vira API atrás → 2 falhas'
+    - 'W3 web: `LaunchDashboard` sem `estadoNaEtapa` → 1 falha'
+    - 'W4 web: tooltip D sem `faixasDaPaga` → 1 falha'
+    - 'W5 web: `faixasDaPaga = isPaidCapture` (inclui Evento) → 1 falha'
+    - 'W6 web: `fonte` ausente vira `undefined` em vez de `null` → 2 falhas'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: low
+    finding: >-
+      Os argumentos que a rota de faixas passa a `compradoresUnicosDaEtapa` (`packages/api/src/routes/lead-scoring.ts:1928-1930`:
+      `stageType`, `subtypes: ["capture"]`, `days`) não têm teste de fio. O banco falso de
+      `faixas-compradores-18105.test.ts:151` devolve as planilhas de vendas sem olhar o subtype, então A2 passa verde. Na tela,
+      A2 viraria "—" ("sem vendas de ingresso") em toda Paga. A5 faria voltar a contar o comprador cuja venda mais recente é
+      manual. A3 não muda a tela, porque a janela `desde`/`ate` recorta os dias.
+    recommendation: 'Num próximo toque: o banco falso filtrar `stage_sales_spreadsheets` pelo subtype do `inArray` (uma planilha `sales` na fixture que não pode ser lida) e um caso de comprador com planilha + manual mais recente na rota.'
+  - id: 'TEST-002'
+    severity: low
+    finding: >-
+      O desempate de data do `considerCaptura` (`stage-sales-data.ts:784`, empate → a primeira vista fica) depende da ordem
+      das chamadas, e a extração mudou de onde elas partem. A ordem foi preservada (conferida no código e na fixture de empate
+      do QA), mas nenhum teste do repo a fixa: o mutante `>=` passa verde na suíte do dev. A prova "antes × depois" do dev
+      (27 cenários) foi apagada, e o AC9 (a) que ficou compara a função com a rota já extraída, mais uma constante.
+    recommendation: 'Acrescentar à fixture do AC9 (a) um e-mail com duas compras na mesma data e UTMs de buckets diferentes, e uma manual empatada com a planilha.'
+  - id: 'MNT-001'
+    severity: low
+    finding: 'A conta de compradores únicos ficou exportada de um arquivo de rota (`routes/stage-sales-data.ts:366`, `:761`, `:856`), e `routes/lead-scoring.ts:43` importa de outra rota. O dev justificou: `parseNumber`, `parseDate`, `classifyFonte` e `sanitizeUtmValue` moram ali, e mover agora traria import circular.'
+    recommendation: 'Quando o `sales-data` for tocado de novo, mover o bloco e os helpers para `services/` (story própria, sem mudar números).'
+  - id: 'PERF-001'
+    severity: low
+    finding: 'No caminho de saída antecipada do `sales-data` (sem linha de planilha), a consulta de `manual_sales` do período agora roda antes de sair. Antes ela vinha depois. Os números não mudam.'
+    recommendation: 'Nenhuma ação.'
+  - id: 'DOC-001'
+    severity: low
+    finding: 'O AC9 (f) só admitia ajustar o mock dos testes da 18.103, e o dev acrescentou `fonte: "leads"` a uma expectativa (AUTO-DECISION aceita pelo QA: o AC8 obriga o campo).'
+    recommendation: '@po pode anotar no AC9 (f) que o campo aditivo entra na expectativa de corpo inteiro.'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'T5 / AC9 (i): conferência na etapa `a4b121bf…` com `?tab=meta-ads`, de 01 a 03/12, depois do deploy. Linha de base ATUALIZADA no re-check (c2ded7f4, rota real, reexecutada pelo QA): 02/12 A+B 4 / D 1; 03/12 A+B 1 / D 2; 01/12 0 e 0; total A+B 5 / D 3; tooltip com 1 resposta sem ingresso (a B reembolsada). A linha de base da T0 (soma 6) ficou superada. Os números podem mudar com respostas e vendas novas. A correção também muda a Gratuita (só para cima em `casadas`), e nenhuma etapa Gratuita foi conferida.'
+    recommendation: 'O @dev registra os números no Dev Agent Record depois do deploy da API (contrato 67). Se houver uma Gratuita com o mesmo par de colunas, vale olhar uma também.'
+  - id: 'TEST-003'
+    severity: low
+    finding: >-
+      Re-check c2ded7f4. Três mutações do delta passam verdes. (1) `colunasDeEmail` sem `linhas`
+      (`colunas-da-pesquisa.ts:141`): a escolha da coluna "morta" deixa de cair para a viva. Com a leitura linha a linha,
+      isso só muda as linhas com as duas colunas preenchidas, então é quase equivalente. (2) Sem `trim` na célula
+      (`faixas-por-dia.ts:200`): uma célula só com espaços na coluna escolhida bloquearia a próxima coluna, e a resposta
+      ficaria sem identificador (o `normalizarEmail` apara depois). O código tem o `trim`, mas nenhum teste o fixa.
+      (3) A rota ignorando `mapeamento.email` (`lead-scoring.ts:1914`): nas fixtures, a mapeada é também a primeira
+      achada pelo nome. Essa exposição já existia antes do delta.
+    recommendation: 'Num próximo toque: uma linha com "   " na coluna escolhida e o e-mail na outra (`respostasComFaixa`), e uma fixture da rota com a mapeada depois de outra coluna de e-mail.'
+  - id: 'REL-001'
+    severity: low
+    finding: >-
+      Re-check c2ded7f4, efeito colateral declarado pelo @dev e conferido pelo QA. Uma coluna cujo cabeçalho fala de
+      e-mail mas não guarda e-mail (por exemplo, "Aceita receber e-mail?") só é lida quando as anteriores estão vazias
+      naquela linha. Nesse caso a resposta passa a contar em `respostas` e em `semLead`, em vez de ficar sem identificador.
+      As faixas não mudam, mas o número "N respostas da pesquisa sem ingresso/lead" do tooltip pode subir. No telefone, o
+      `phoneTail` (8 dígitos) já protege. Na etapa conferida não há coluna assim (só as 2 de e-mail).
+    recommendation: 'Nenhuma ação agora. Se aparecer, exigir "@" no valor lido da coluna alternativa.'
+
+waiver: { active: false }
+
+nfr_validation:
+  security: { status: PASS, notes: 'E-mail dos compradores só em memória na API; resposta só com contagens.' }
+  performance: { status: PASS, notes: 'Releitura da planilha de vendas coberta pelo cache de 30 s.' }
+  reliability: { status: PASS, notes: 'Lista vazia e leitura falhando viram `motivo` e "—"; planilha parcial segue o `sales-data`; API antiga na Paga vira aviso de versão.' }
+  maintainability: { status: PASS, notes: 'Uma conta só de "Ingressos únicos" para as duas rotas; funções em arquivo de rota (MNT-001).' }
+
+recommendations:
+  immediate: []
+  future:
+    - 'TEST-001 e TEST-002 num próximo toque no `sales-data` ou na rota de faixas.'
+    - 'MNT-001: mover a conta para `services/` em story própria.'
+    - 'OPS-001: T5 depois do deploy, com a linha de base do re-check (A+B 5 / D 3).'
+    - 'TEST-003 e REL-001 (re-check c2ded7f4) num próximo toque na rota de faixas.'

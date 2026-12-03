@@ -12,6 +12,17 @@
  * - **"—", nunca 0 inventado (AC5):** sem Lead Scoring conectado, com a leitura
  *   falhando, com a API antiga ou com a janela devolvida diferente da pedida
  *   (AC8). Zero só quando a conta foi feita e deu zero.
+ *
+ * Story 18.105 (contrato 67):
+ *
+ * - **Zero só quando existe lista contra a qual casar; lista vazia → `motivo`**
+ *   (AC1, AC3, AC7). A API devolve o `motivo` e este módulo mostra "—" com ele.
+ * - **Na Captação Paga o lead é o comprador do ingresso** (`fonte:
+ *   "compradores"`), contado no dia do ingresso único. Os rótulos seguem "Leads
+ *   A+B" e "Leads D" (P-4); só o tooltip da Paga explica (AC5, AC6).
+ * - **API antiga** (v65/v66) responde 200 sem `fonte` (AC8): a Gratuita trata a
+ *   ausência como `leads` e mostra o número; a Paga mostra "—" com o aviso de
+ *   API atrás, porque o número antigo é pela planilha de leads (`estadoNaEtapa`).
  */
 import { inicioDaJanela } from "@loyola-x/shared/src/janela-de-dias";
 import { ehApiAtras, type ErroLido } from "@/lib/utils/mensagem-de-api-atras";
@@ -26,19 +37,29 @@ export interface RespostaFaixasPorDia {
   casadas: number;
   semLead: number;
   motivo?: string;
+  /** Story 18.105 (AC8): de onde veio a lista. Ausente = API anterior ao contrato 67. */
+  fonte?: FonteDaLista;
 }
+
+/** Story 18.105: a lista contra a qual as respostas foram casadas. */
+export type FonteDaLista = "leads" | "compradores";
 
 export type EstadoDasFaixas =
   | { tipo: "carregando" }
   /** Etapa sem Lead Scoring com pesquisa (P-2: colunas visíveis, com aviso). */
   | { tipo: "sem-conexao"; aviso: string }
-  /** A conta não pôde ser feita: o motivo vai no tooltip. */
-  | { tipo: "indisponivel"; motivo: string }
+  /**
+   * A conta não pôde ser feita: o motivo vai no tooltip. `fonte` só existe
+   * quando o estado veio de uma resposta da API (`null` = API sem o campo).
+   */
+  | { tipo: "indisponivel"; motivo: string; fonte?: FonteDaLista | null }
   | {
       tipo: "ok";
       porDia: Map<string, { ab: number; d: number }>;
       /** Respostas da pesquisa sem lead na planilha (P-1): só no tooltip. */
       semLead: number;
+      /** Story 18.105: a `fonte` da resposta (`null` = API anterior ao contrato 67). */
+      fonte?: FonteDaLista | null;
     };
 
 export const AVISO_SEM_CONEXAO = "Conecte a pesquisa na aba Lead Scoring para ver os leads por faixa.";
@@ -46,6 +67,14 @@ export const TOOLTIP_AB =
   "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa A ou B. O dia é o do lead na planilha de leads.";
 export const TOOLTIP_D =
   "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa D. O dia é o do lead na planilha de leads.";
+/** Story 18.105 (AC5): na Captação Paga o lead é o comprador do ingresso. */
+export const TOOLTIP_AB_PAGA =
+  "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa A ou B. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).";
+export const TOOLTIP_D_PAGA =
+  "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa D. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).";
+/** Story 18.105 (AC8): a API anterior ao contrato 67 conta a Paga pela planilha de leads. */
+export const MOTIVO_API_ATRAS_PAGA =
+  "A API ainda não conta os leads da Captação Paga pelo comprador do ingresso — provavelmente está atrás do painel. Veja o aviso de versão no topo.";
 
 /** AC1: as colunas existem só na Paga e na Gratuita, e só com etapa. */
 export function deveMostrarColunasDeFaixa(stageType: string | null | undefined, temEtapa: boolean): boolean {
@@ -80,17 +109,38 @@ export function estadoDasFaixas(entrada: {
   }
   if (carregando || !dados) return { tipo: "carregando" };
   if (!dados.configurado) return { tipo: "sem-conexao", aviso: AVISO_SEM_CONEXAO };
-  if (dados.motivo) return { tipo: "indisponivel", motivo: dados.motivo };
+  // Story 18.105: a `fonte` acompanha o estado para `estadoNaEtapa` (AC8).
+  const fonte = dados.fonte ?? null;
+  if (dados.motivo) return { tipo: "indisponivel", motivo: dados.motivo, fonte };
   // AC8: uma API que ignora a janela responderia 200 com outro período.
   if (dados.desde !== pedida.desde || dados.ate !== pedida.ate) {
     return {
       tipo: "indisponivel",
       motivo: `A contagem veio para ${dados.desde} a ${dados.ate}, e a tabela mostra ${pedida.desde} a ${pedida.ate}.`,
+      fonte,
     };
   }
   const porDia = new Map<string, { ab: number; d: number }>();
   for (const { dia, ab, d } of dados.porDia) porDia.set(dia, { ab, d });
-  return { tipo: "ok", porDia, semLead: dados.semLead };
+  return { tipo: "ok", porDia, semLead: dados.semLead, fonte };
+}
+
+/**
+ * Story 18.105 (AC8) — o estado na etapa que a tabela mostra.
+ *
+ * Na Captação Paga o número só vale se a API contou pelos compradores do
+ * ingresso. A API anterior ao contrato 67 responde 200 SEM `fonte` (não 404, que
+ * `ehApiAtras` reconheceria), com a conta pela planilha de leads — que a P-3
+ * descartou para a Paga. Então, na Paga, uma resposta sem `fonte: "compradores"`
+ * vira "—" com o aviso de API atrás. Na Gratuita a ausência é `leads` e nada
+ * muda. Estados que não vieram de uma resposta (carregando, erro, sem conexão)
+ * passam como estão.
+ */
+export function estadoNaEtapa(estado: EstadoDasFaixas, stageType: string | null | undefined): EstadoDasFaixas {
+  if (stageType !== "paid") return estado;
+  if (estado.tipo !== "ok" && estado.tipo !== "indisponivel") return estado;
+  if (estado.fonte === undefined || estado.fonte === "compradores") return estado;
+  return { tipo: "indisponivel", motivo: MOTIVO_API_ATRAS_PAGA, fonte: estado.fonte };
 }
 
 /** O valor de uma célula: número quando a conta existe, `null` para "—". */
@@ -109,9 +159,13 @@ export function totalDeFaixa(
   return diasExibidos.reduce((soma, dia) => soma + (estado.porDia.get(dia)?.[coluna] ?? 0), 0);
 }
 
-/** O tooltip do cabeçalho: de onde vem o número, e por que está "—" quando estiver. */
-export function tooltipDaColuna(estado: EstadoDasFaixas, coluna: "ab" | "d"): string {
-  const base = coluna === "ab" ? TOOLTIP_AB : TOOLTIP_D;
+/**
+ * O tooltip do cabeçalho: de onde vem o número, e por que está "—" quando estiver.
+ * Story 18.105: `ehPaga` troca o texto pelo da Captação Paga (AC5) e o das
+ * respostas que não casaram (AC6).
+ */
+export function tooltipDaColuna(estado: EstadoDasFaixas, coluna: "ab" | "d", ehPaga = false): string {
+  const base = ehPaga ? (coluna === "ab" ? TOOLTIP_AB_PAGA : TOOLTIP_D_PAGA) : coluna === "ab" ? TOOLTIP_AB : TOOLTIP_D;
   switch (estado.tipo) {
     case "sem-conexao":
       return `${base}\n\n${estado.aviso}`;
@@ -120,8 +174,9 @@ export function tooltipDaColuna(estado: EstadoDasFaixas, coluna: "ab" | "d"): st
     case "carregando":
       return base;
     case "ok":
-      return estado.semLead > 0
-        ? `${base}\n\n${estado.semLead} respostas da pesquisa sem lead na planilha (não entram em nenhum dia).`
-        : base;
+      if (estado.semLead === 0) return base;
+      return ehPaga
+        ? `${base}\n\n${estado.semLead} respostas da pesquisa sem ingresso na etapa (não entram em nenhum dia).`
+        : `${base}\n\n${estado.semLead} respostas da pesquisa sem lead na planilha (não entram em nenhum dia).`;
   }
 }

@@ -85,7 +85,7 @@ import { txConvConsolidada, txConvMidiaPaga } from "@loyola-x/shared/src/taxa-co
 import { deveMostrarDadosDiarios } from "@/lib/utils/dados-diarios-visivel";
 import { useSurveyAggregation } from "@/lib/hooks/use-survey-aggregation";
 import { useFaixasPorDia } from "@/lib/hooks/use-faixas-por-dia";
-import { deveMostrarColunasDeFaixa } from "@/lib/utils/faixas-por-dia";
+import { deveMostrarColunasDeFaixa, estadoNaEtapa } from "@/lib/utils/faixas-por-dia";
 import { useStageSalesData } from "@/lib/hooks/use-stage-sales-data";
 import { useStageSalesByDay } from "@/lib/hooks/use-stage-sales-by-day";
 import { useStageHotColdBuyers } from "@/lib/hooks/use-stage-hot-cold-buyers";
@@ -230,7 +230,8 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
   const survey = useSurveyAggregation(projectId, funnel.id, stageId ?? null);
   // Story 18.103: Leads A+B e Leads D na "Dados diários" — só Paga e Gratuita (AC1).
   const mostraFaixas = deveMostrarColunasDeFaixa(stageType, !!stageId);
-  const faixas = useFaixasPorDia(projectId, funnel.id, stageId, days, mostraFaixas);
+  // Story 18.105 (AC8): na Paga, resposta sem `fonte: "compradores"` (API antiga) vira "—".
+  const faixas = estadoNaEtapa(useFaixasPorDia(projectId, funnel.id, stageId, days, mostraFaixas), stageType);
   const { data: campaignData } = useTrafficCampaigns(projectId, days);
   const { data: dailyData, isLoading: dailyLoading, isError: dailyError } =
     useCampaignDailyInsightsBulk(projectId, campaignIds.length > 0 ? campaignIds : null, days);

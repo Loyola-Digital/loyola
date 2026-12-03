@@ -21,18 +21,26 @@ import { applyMetaTax } from "../utils/meta-tax.js";
 import { phoneTail } from "../utils/lead-origin.js";
 import { inicioDaJanela } from "@loyola-x/shared";
 import { businessToday } from "../utils/sale-date.js";
-import { acharColunaDeEmail, acharColunaDeTelefone } from "../services/colunas-da-pesquisa.js";
+import { colunasDeEmail, colunasDeTelefone } from "../services/colunas-da-pesquisa.js";
 import {
   CAMPOS_DE_LEADS_DA_API,
   buscarPlanilhasDeLeads,
   lerPlanilhasDeLeads,
 } from "../utils/planilhas-de-leads.js";
 import {
+  MOTIVO_VENDAS_FALHARAM,
   contarFaixasPorDia,
   leadsDasPlanilhasUnidas,
+  leadsDosCompradores,
+  motivoDaListaDeCompradores,
+  motivoDaListaDeLeads,
   respostasComFaixa,
   type FaixasDoDia,
+  type FonteDaLista,
+  type LeadDaEtapa,
 } from "../utils/faixas-por-dia.js";
+// Story 18.105 — a mesma conta de "Ingressos únicos" do `sales-data`.
+import { compradoresUnicosDaEtapa } from "./stage-sales-data.js";
 
 // ============================================================
 // SCHEMAS
@@ -1538,7 +1546,9 @@ export default fp(async function leadScoringRoutes(fastify) {
 
   async function getStage(stageId: string, funnelId: string, projectId: string) {
     const [stage] = await fastify.db
-      .select({ id: funnelStages.id })
+      // Story 18.105: o tipo decide a lista da rota `faixas-por-dia` (Paga →
+      // compradores). Na mesma consulta, para não deslocar nenhuma outra.
+      .select({ id: funnelStages.id, stageType: funnelStages.stageType })
       .from(funnelStages)
       .innerJoin(funnels, eq(funnels.id, funnelStages.funnelId))
       .where(
@@ -1830,6 +1840,9 @@ export default fp(async function leadScoringRoutes(fastify) {
   // GET /api/projects/:projectId/funnels/:funnelId/stages/:stageId/lead-scoring/faixas-por-dia?days=N&ate=YYYY-MM-DD
   // Story 18.103: Leads A+B e Leads D por dia, para a tabela "Dados diários".
   // SÓ contagens — nenhum e-mail, telefone ou nome sai daqui (AC7).
+  // Story 18.105: na Captação Paga a lista são os compradores únicos do
+  // ingresso (`fonte: "compradores"`); nas demais, a planilha de leads
+  // (`fonte: "leads"`). Lista vazia → `motivo`, nunca 0 (AC1, AC7).
   fastify.get(
     "/api/projects/:projectId/funnels/:funnelId/stages/:stageId/lead-scoring/faixas-por-dia",
     async (request, reply) => {
@@ -1851,6 +1864,9 @@ export default fp(async function leadScoringRoutes(fastify) {
         params.data.projectId,
       );
       if (!stage) return reply.code(404).send({ error: "Etapa não encontrada" });
+      // Story 18.105 (P-3): na Paga vale sempre o comprador, mesmo com planilha de leads.
+      const ehPaga = stage.stageType === "paid";
+      const fonte: FonteDaLista = ehPaga ? "compradores" : "leads";
 
       // AC8: a janela vai de volta na resposta, para a web conferir que é a que
       // ela pediu. O `ate` vem do navegador (o "hoje" da tabela é o dele); sem
@@ -1879,7 +1895,7 @@ export default fp(async function leadScoringRoutes(fastify) {
         pesquisa = await respostasDaEtapa(fastify.db as never, scoringRow, survey, params.data.projectId);
       } catch (err) {
         fastify.log.warn({ err, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler as respostas");
-        return { ...base, configurado: true, motivo: "Não foi possível ler as respostas da pesquisa." };
+        return { ...base, configurado: true, fonte, motivo: "Não foi possível ler as respostas da pesquisa." };
       }
 
       const schema = scoringRow.schemaJson as LeadScoringSchema;
@@ -1889,51 +1905,83 @@ export default fp(async function leadScoringRoutes(fastify) {
         resolvePrecomputedBandColumn(schema, survey.columnMapping),
       );
       const mapeamento = (survey.columnMapping ?? {}) as { email?: string; phone?: string; telefone?: string };
+      // Story 18.105 (correção de 03/12/2026): e-mail e telefone lidos linha a
+      // linha — a coluna escolhida primeiro e, vazia naquela linha, a próxima
+      // coluna de e-mail/telefone da pesquisa. Vale para a Paga e a Gratuita.
       const respostas = respostasComFaixa(
         pesquisa.rows,
         classificados,
-        acharColunaDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
-        acharColunaDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
+        colunasDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
+        colunasDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
       );
 
       // AC3: os leads da coluna `Total Leads`. Todas as planilhas `leads`, sem
       // recorte; sem nenhuma, a primeira vinculada, com o recorte de campanha.
-      let leadsDaEtapa;
-      try {
-        const deLeads = await buscarPlanilhasDeLeads(fastify.db, params.data.stageId);
-        const comTelefone = [...CAMPOS_DE_LEADS_DA_API, { campo: "phone" }];
-        if (deLeads.length > 0) {
-          leadsDaEtapa = leadsDasPlanilhasUnidas(await lerPlanilhasDeLeads(deLeads, undefined, comTelefone));
-        } else {
-          // A mesma consulta da listagem que a web usa para escolher a primeira
-          // (`GET …/spreadsheets?stageId=`, sem ordenação).
-          const [primeira] = await fastify.db
-            .select()
-            .from(funnelSpreadsheets)
-            .where(
-              and(
-                eq(funnelSpreadsheets.funnelId, params.data.funnelId),
-                eq(funnelSpreadsheets.stageId, params.data.stageId),
-              ),
-            );
-          const [etapa] = await fastify.db
-            .select({ campaigns: funnelStages.campaigns })
-            .from(funnelStages)
-            .where(eq(funnelStages.id, params.data.stageId))
-            .limit(1);
-          leadsDaEtapa = primeira
-            ? leadsDasPlanilhasUnidas(
-                await lerPlanilhasDeLeads([primeira], undefined, comTelefone),
-                etapa?.campaigns ?? [],
-              )
-            : [];
+      let leadsDaEtapa: LeadDaEtapa[];
+      let motivo: string | null;
+      if (ehPaga) {
+        // Story 18.105 (AC4, AC7): os compradores únicos do ingresso — a mesma
+        // base da coluna "Ingressos únicos" (subtype `capture`, mesmo `days`),
+        // sem a venda manual, casados só por e-mail. A planilha de leads não
+        // é lida (P-3).
+        try {
+          const vendas = await compradoresUnicosDaEtapa(fastify.db, {
+            projectId: params.data.projectId,
+            stageId: params.data.stageId,
+            stageType: stage.stageType,
+            subtypes: ["capture"],
+            days: query.data.days,
+          });
+          leadsDaEtapa = leadsDosCompradores(vendas.compradores);
+          motivo = motivoDaListaDeCompradores({ ...vendas, leads: leadsDaEtapa });
+        } catch (err) {
+          fastify.log.warn({ err, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler as vendas");
+          return { ...base, configurado: true, fonte, motivo: MOTIVO_VENDAS_FALHARAM };
         }
-      } catch (err) {
-        fastify.log.warn({ err, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler os leads");
-        return { ...base, configurado: true, motivo: "Não foi possível ler a planilha de leads da etapa." };
+      } else {
+        try {
+          const deLeads = await buscarPlanilhasDeLeads(fastify.db, params.data.stageId);
+          const comTelefone = [...CAMPOS_DE_LEADS_DA_API, { campo: "phone" }];
+          if (deLeads.length > 0) {
+            leadsDaEtapa = leadsDasPlanilhasUnidas(await lerPlanilhasDeLeads(deLeads, undefined, comTelefone));
+            motivo = motivoDaListaDeLeads({ temPlanilha: true, leads: leadsDaEtapa });
+          } else {
+            // A mesma consulta da listagem que a web usa para escolher a primeira
+            // (`GET …/spreadsheets?stageId=`, sem ordenação).
+            const [primeira] = await fastify.db
+              .select()
+              .from(funnelSpreadsheets)
+              .where(
+                and(
+                  eq(funnelSpreadsheets.funnelId, params.data.funnelId),
+                  eq(funnelSpreadsheets.stageId, params.data.stageId),
+                ),
+              );
+            const [etapa] = await fastify.db
+              .select({ campaigns: funnelStages.campaigns })
+              .from(funnelStages)
+              .where(eq(funnelStages.id, params.data.stageId))
+              .limit(1);
+            leadsDaEtapa = primeira
+              ? leadsDasPlanilhasUnidas(
+                  await lerPlanilhasDeLeads([primeira], undefined, comTelefone),
+                  etapa?.campaigns ?? [],
+                )
+              : [];
+            // Story 18.105 (AC1): sem planilha nenhuma × planilha sem leads no recorte.
+            motivo = motivoDaListaDeLeads({ temPlanilha: !!primeira, leads: leadsDaEtapa });
+          }
+        } catch (err) {
+          fastify.log.warn({ err, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler os leads");
+          return { ...base, configurado: true, fonte, motivo: "Não foi possível ler a planilha de leads da etapa." };
+        }
       }
 
-      return { desde, ate, configurado: true, ...contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate }) };
+      // Story 18.105 (AC1, AC7): lista vazia não é "conta feita e deu zero" —
+      // sem lista não há contra o que casar. A contagem nem é chamada.
+      if (motivo) return { ...base, configurado: true, fonte, motivo };
+
+      return { desde, ate, configurado: true, fonte, ...contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate }) };
     },
   );
 
