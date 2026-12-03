@@ -6,7 +6,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { normaliseDate as daPlanilhaNoShared } from "@loyola-x/shared/src/dia-da-planilha";
+// Pela raiz, a mesma entrada que a API e o `spreadsheet-filters` usam (o subpath
+// quebra o build: ver `subpath-do-shared-18103.test.ts`).
+import { normaliseDate as daPlanilhaNoShared } from "@loyola-x/shared";
 import { normaliseDate } from "@/lib/utils/spreadsheet-filters";
 import {
   AVISO_SEM_CONEXAO,

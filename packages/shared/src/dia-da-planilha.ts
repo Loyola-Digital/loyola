@@ -9,8 +9,9 @@
  *
  * O corpo é o de antes, sem mudança: o web reexporta daqui.
  *
- * Módulo folha: o web importa por subpath (`@loyola-x/shared/src/dia-da-planilha`),
- * a API por `@loyola-x/shared` (ver a tabela em `./index.ts`).
+ * NÃO é módulo folha (importa `./dia-do-negocio.js`), então o web importa pela
+ * raiz `@loyola-x/shared`, como a API. Por subpath o Turbopack não resolve o
+ * `.js` e o build quebra (teste `subpath-do-shared-18103`).
  */
 import { diaDoInstante } from "./dia-do-negocio.js";
 

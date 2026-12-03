@@ -1,5 +1,8 @@
 import { inicioDaJanela } from "@loyola-x/shared/src/janela-de-dias";
-import { normaliseDate } from "@loyola-x/shared/src/dia-da-planilha";
+// Pela raiz (o `dist` compilado), não pelo subpath: `dia-da-planilha.ts` importa
+// `./dia-do-negocio.js` como valor, e o Turbopack não resolve `.js` → `.ts` no
+// fonte do shared (o build da #1108 quebrou assim).
+import { normaliseDate } from "@loyola-x/shared";
 import type { FunnelSpreadsheetData, FunnelSpreadsheetRow } from "@/lib/types/funnel-spreadsheet";
 
 /**

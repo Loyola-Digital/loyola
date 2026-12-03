@@ -254,8 +254,9 @@ export { calcularMetricasDoPerpetuo } from "./perpetuo-metricas.js";
 // Antes existia só na API, e o front tinha a sua, errada por um dia.
 export { inicioDaJanela, shiftDayKey } from "./janela-de-dias.js";
 // Story 18.103 (AC6): o dia de uma célula de data da planilha — o MESMO na
-// coluna `Total Leads` (web) e na contagem por faixa (API). Módulo folha: o web
-// importa por subpath (`@loyola-x/shared/src/dia-da-planilha`), a API por aqui.
+// coluna `Total Leads` (web) e na contagem por faixa (API). Web e API importam
+// por aqui: o arquivo importa `./dia-do-negocio.js`, e por subpath o Turbopack
+// não resolve o `.js`.
 export { normaliseDate } from "./dia-da-planilha.js";
 // Story 44.30 — o veredito do Resumão, por regra e não por julgamento do agente.
 export {
