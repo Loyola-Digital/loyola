@@ -1819,7 +1819,7 @@ function LpPerformanceSection({
   // Story 18.94: Vídeo / Estático / Todos pelo nome do anúncio — vale junto com o Hot/Cold.
   const [midiaFilter, setMidiaFilter] = useState<TipoDeMidia>(FILTRO_DE_MIDIA_PADRAO);
 
-  const { lps, isLoading, correcoes } = useLpPerformanceData({
+  const { lps, isLoading, correcoes, vendasPorLp } = useLpPerformanceData({
     projectId,
     funnelId,
     stageId,
@@ -1893,6 +1893,7 @@ function LpPerformanceSection({
         <LpPerformanceTable
           rows={lps}
           stageType={isPaid ? "paid" : "free"}
+          vendasPorLp={vendasPorLp}
           isLoading={false}
           lpLinks={lpLinks}
           onSaveLpLink={handleSaveLpLink}

@@ -26,6 +26,7 @@ import {
   type CacheDaResposta,
 } from "@/lib/utils/recomputo-creative-performance";
 import type { LpPorAnuncio } from "@/lib/utils/lps-do-lancamento";
+import type { VendasPorLpDaEtapa } from "@/lib/utils/vendas-por-lp";
 
 export interface CreativePerformanceData {
   /** O representante do grupo (`group.adIds[0]` na rota) — NÃO é a lista. */
@@ -105,6 +106,11 @@ export interface StageCreativePerformanceResponse {
    * `lpBreakdown` (rótulo da campanha), como era.
    */
   lpPorAnuncio?: LpPorAnuncio;
+  /**
+   * Story 18.104: se a venda chegou às LPs e o que ficou de fora. Ausente =
+   * API anterior ao contrato 65 (a tabela de LPs fica como era).
+   */
+  vendasPorLp?: VendasPorLpDaEtapa;
   summary: {
     totalSpend: number;
     totalLeads: number;
