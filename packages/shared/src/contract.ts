@@ -735,7 +735,20 @@
 // com a API antiga as colunas de venda da tabela mostram "—" com o aviso de
 // versão. `packages/mcp` não é afetado.
 //
-// v65 (Story 18.104 — Testes de LPs com vendas zeradas; sem migration):
+// v65 (Story 18.103 — Leads A+B e Leads D na "Dados diários" da Captação Paga e
+// da Gratuita; sem migration): rota NOVA `GET …/stages/:stageId/lead-scoring/
+// faixas-por-dia?days=N&ate=YYYY-MM-DD`. Resposta: `{ desde, ate, configurado,
+// porDia: { dia, ab, d }[], respostas, casadas, semLead, motivo? }`. A faixa é a
+// da aba Lead Scoring (`classificarLeads`); o dia é o do LEAD da planilha de
+// leads da etapa (a mesma fonte do `Total Leads`, com o fallback e o recorte de
+// campanha da web), pela `normaliseDate` agora no shared. Resposta sem lead vai
+// para `semLead`, nunca para um dia. `configurado: false` sem Lead Scoring com
+// pesquisa; `motivo` quando a leitura falha (nunca 0 inventado). Só contagens —
+// nenhum e-mail, telefone ou nome. `desde`/`ate` voltam para a web conferir a
+// janela. Com a API antiga a rota responde 404 e as colunas mostram "—" com o
+// aviso de versão. `packages/mcp` não é afetado.
+//
+// v66 (Story 18.104 — Testes de LPs com vendas zeradas; sem migration):
 // `GET …/stages/:stageId/creative-performance` ganha `vendasPorLp: { estado,
 // semValor, semAnuncio }`. `estado` diz se a venda chegou às LPs (`ok`) ou por
 // que não (`sem_planilha`, `sem_coluna_utm_content`, `falha_leitura`): com ele
@@ -743,6 +756,6 @@
 // `semAnuncio` contam as vendas da janela que ficaram de fora (valor ≤ 0, regra
 // da 18.49; sem anúncio da etapa). Só contagens. A venda chega à LP também sem
 // planilha de leads (antes dava 0). Campo aditivo: com a API antiga a tabela
-// fica como era. Se a 18.103 (também 65) mergear antes, esta passa para 66.
+// fica como era.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 65;
+export const API_CONTRACT_VERSION = 66;

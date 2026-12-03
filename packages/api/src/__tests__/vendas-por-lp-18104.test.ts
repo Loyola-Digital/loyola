@@ -195,7 +195,7 @@ describe("Story 18.104 — o fio da rota (AC8, AC7 g/i)", () => {
   });
 
   it("o contrato subiu para 65", () => {
-    expect(ler("../../shared/src/contract.ts")).toMatch(/\/\/ v65 \(Story 18\.104[\s\S]*API_CONTRACT_VERSION = (6[5-9]|[7-9]\d)/);
+    expect(ler("../../shared/src/contract.ts")).toMatch(/\/\/ v66 \(Story 18\.104[\s\S]*API_CONTRACT_VERSION = (6[6-9]|[7-9]\d)/);
   });
 });
 

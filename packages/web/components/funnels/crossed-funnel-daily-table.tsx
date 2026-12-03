@@ -36,6 +36,12 @@ import { ArrowDown, ArrowUp, Send, StickyNote, Users } from "lucide-react";
 import { EventosDoDia, diasParaCobrir, useEventosDoDia } from "./eventos-do-dia";
 import { fmtInt as fmtIntCompartilhado } from "@/lib/utils/format-number";
 import {
+  celulaDeFaixa,
+  totalDeFaixa,
+  tooltipDaColuna,
+  type EstadoDasFaixas,
+} from "@/lib/utils/faixas-por-dia";
+import {
   ORDEM_DO_DIA_PADRAO,
   type OrdemDoDia,
   inverterOrdemDoDia,
@@ -44,6 +50,12 @@ import {
 
 interface CrossedFunnelDailyTableProps {
   rows: DailyRow[];
+  /**
+   * Story 18.103: Leads A+B e Leads D por dia, pela pesquisa do Lead Scoring.
+   * Ausente = as colunas não aparecem (outras etapas e a montagem sem etapa da
+   * aba Planilha). Quem decide é `deveMostrarColunasDeFaixa`.
+   */
+  faixas?: EstadoDasFaixas;
   totals: DailyRow;
   title?: string;
   surveyTotal?: number | null;
@@ -124,6 +136,8 @@ function fmtPercent(v: number | null | undefined): string {
 
 // Story 18.73: contagem completa — o helper é o mesmo de todo o lançamento.
 const fmtInt = fmtIntCompartilhado;
+/** Story 18.103: `null` é "—" (sem conexão, sem leitura, API atrás); 0 é zero de verdade. */
+const fmtFaixa = (n: number | null) => (n === null ? "—" : fmtInt(n));
 
 /**
  * Quantos dos leads pagos vieram do pixel da Meta — a LP sem formulário (LPB
@@ -312,6 +326,7 @@ export function CrossedFunnelDailyTable({
   projectId,
   funnelId,
   stageType,
+  faixas,
 }: CrossedFunnelDailyTableProps) {
   // Story 18.31: Condicionais por etapa (paid = Captação Paga, free = Captação Gratuita)
   const isPaidCapture = ehCaptacaoPaga(stageType);
@@ -656,6 +671,22 @@ export function CrossedFunnelDailyTable({
                     {labels.ingressoTotal}
                   </TableHead>
                 )}
+                {faixas && (
+                  <>
+                    <TableHead
+                      className="text-right min-w-[100px] cursor-help"
+                      title={tooltipDaColuna(faixas, "ab")}
+                    >
+                      Leads A+B
+                    </TableHead>
+                    <TableHead
+                      className="text-right min-w-[90px] cursor-help"
+                      title={tooltipDaColuna(faixas, "d")}
+                    >
+                      Leads D
+                    </TableHead>
+                  </>
+                )}
                 <TableHead
                   className="text-right min-w-[110px] cursor-help"
                   title={TT.cplPg}
@@ -848,6 +879,16 @@ export function CrossedFunnelDailyTable({
                         {hasSalesData ? fmtInt(totalDia(r.date)) : "—"}
                       </TableCell>
                     )}
+                    {faixas && (
+                      <>
+                        <TableCell className="text-right">
+                          {fmtFaixa(celulaDeFaixa(faixas, r.date, "ab"))}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {fmtFaixa(celulaDeFaixa(faixas, r.date, "d"))}
+                        </TableCell>
+                      </>
+                    )}
                     <TableCell className="text-right">
                       {fmtCurrency(r.cplPg)}
                     </TableCell>
@@ -939,6 +980,16 @@ export function CrossedFunnelDailyTable({
                   <TableCell className="text-right">
                     {hasSalesData ? fmtInt(totTotais) : "—"}
                   </TableCell>
+                )}
+                {faixas && (
+                  <>
+                    <TableCell className="text-right">
+                      {fmtFaixa(totalDeFaixa(faixas, rows.map((r) => r.date), "ab"))}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {fmtFaixa(totalDeFaixa(faixas, rows.map((r) => r.date), "d"))}
+                    </TableCell>
+                  </>
                 )}
                 <TableCell className="text-right">
                   {fmtCurrency(totals.cplPg)}

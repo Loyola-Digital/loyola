@@ -1,31 +1,15 @@
 import { inicioDaJanela } from "@loyola-x/shared/src/janela-de-dias";
-import { diaDoInstante } from "@loyola-x/shared/src/dia-do-negocio";
+// Pela raiz (o `dist` compilado), não pelo subpath: `dia-da-planilha.ts` importa
+// `./dia-do-negocio.js` como valor, e o Turbopack não resolve `.js` → `.ts` no
+// fonte do shared (o build da #1108 quebrou assim).
+import { normaliseDate } from "@loyola-x/shared";
 import type { FunnelSpreadsheetData, FunnelSpreadsheetRow } from "@/lib/types/funnel-spreadsheet";
 
 /**
- * Normaliza string de data em diferentes formatos (ISO, BR DD/MM/YYYY, ou parseável pelo Date)
- * para o formato canônico YYYY-MM-DD.
- *
- * Retorna null quando a string não pode ser normalizada.
+ * Story 18.103 (AC6): a função mora no shared, para a API dar ao lead o MESMO
+ * dia que esta tabela dá. Reexportada aqui para os importadores de sempre.
  */
-export function normaliseDate(raw: string | undefined | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  // Story 18.100 (AC5): instante com fuso (`2026-10-28T22:54:52-05:00`, a aba do
-  // Lead Form) vai para o dia de São Paulo, como a API já fazia. O `slice`
-  // abaixo usaria o dia do PRÓPRIO offset. Dia escrito e ISO sem fuso seguem.
-  const diaDeSaoPaulo = diaDoInstante(trimmed);
-  if (diaDeSaoPaulo) return diaDeSaoPaulo;
-  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
-  const brMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\D|$)/);
-  if (brMatch) {
-    const [, d, m, y] = brMatch;
-    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
-  }
-  const ts = Date.parse(trimmed);
-  if (!isNaN(ts)) return new Date(ts).toISOString().slice(0, 10);
-  return null;
-}
+export { normaliseDate };
 
 /**
  * Retorna apenas as linhas da planilha cuja coluna mapeada como `date` cai
