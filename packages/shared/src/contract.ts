@@ -734,4 +734,17 @@
 // acumulado do comprador). Só contagens — nenhum `app_user_id`. Campo aditivo:
 // com a API antiga as colunas de venda da tabela mostram "—" com o aviso de
 // versão. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 64;
+//
+// v65 (Story 18.103 — Leads A+B e Leads D na "Dados diários" da Captação Paga e
+// da Gratuita; sem migration): rota NOVA `GET …/stages/:stageId/lead-scoring/
+// faixas-por-dia?days=N&ate=YYYY-MM-DD`. Resposta: `{ desde, ate, configurado,
+// porDia: { dia, ab, d }[], respostas, casadas, semLead, motivo? }`. A faixa é a
+// da aba Lead Scoring (`classificarLeads`); o dia é o do LEAD da planilha de
+// leads da etapa (a mesma fonte do `Total Leads`, com o fallback e o recorte de
+// campanha da web), pela `normaliseDate` agora no shared. Resposta sem lead vai
+// para `semLead`, nunca para um dia. `configurado: false` sem Lead Scoring com
+// pesquisa; `motivo` quando a leitura falha (nunca 0 inventado). Só contagens —
+// nenhum e-mail, telefone ou nome. `desde`/`ate` voltam para a web conferir a
+// janela. Com a API antiga a rota responde 404 e as colunas mostram "—" com o
+// aviso de versão. `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 65;
