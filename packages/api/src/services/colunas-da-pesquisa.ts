@@ -91,10 +91,64 @@ export function acharColunaDeEmail(
   /** As linhas, para a mapeada não vencer estando morta. Ver `escolherColuna`. */
   linhas?: string[][],
 ): number {
-  return escolherColuna(headers, mapeada, (hs) => hs.findIndex((h) => {
-    const n = semAcento(h);
-    return n.includes("e-mail") || n.includes("email");
-  }), linhas);
+  return escolherColuna(headers, mapeada, (hs) => hs.findIndex(ehCabecalhoDeEmail), linhas);
+}
+
+/** O cabeçalho fala de e-mail? O critério da busca por nome de `acharColunaDeEmail`. */
+function ehCabecalhoDeEmail(h: string): boolean {
+  const n = semAcento(h);
+  return n.includes("e-mail") || n.includes("email");
+}
+
+/** O cabeçalho fala de telefone? O critério da busca por nome de `acharColunaDeTelefone`. */
+function ehCabecalhoDeTelefone(h: string): boolean {
+  const n = semAcento(h);
+  return n.includes("whatsapp") || n.includes("telefone") || n.includes("celular");
+}
+
+/**
+ * A coluna escolhida primeiro, depois as outras cujo cabeçalho passa no
+ * critério, na ordem da planilha. Vazia quando não há nenhuma.
+ */
+function escolhidaEDepoisAsOutras(
+  headers: string[],
+  escolhida: number,
+  ehDoTipo: (h: string) => boolean,
+): number[] {
+  const outras = headers.flatMap((h, i) => (i !== escolhida && ehDoTipo(h) ? [i] : []));
+  return escolhida >= 0 ? [escolhida, ...outras] : outras;
+}
+
+/**
+ * Story 18.105 — todas as colunas de e-mail da pesquisa, para ler o e-mail
+ * LINHA A LINHA: a de `acharColunaDeEmail` primeiro (mesmos argumentos, mesma
+ * escolha), depois as outras com "e-mail"/"email" no cabeçalho.
+ *
+ * ## Por que uma lista, e não uma coluna
+ *
+ * Uma pesquisa pode ter DUAS colunas de e-mail vivas ao mesmo tempo: a que vem
+ * do link (campo oculto, `email`) e a pergunta do formulário ("Agora seu e-mail
+ * de cadastro"). Medido na Captação Paga da etapa `a4b121bf` (03/12/2026): 14
+ * respostas; `email` preenchida em 12, a pergunta preenchida em 2 — exatamente
+ * as 2 em que `email` está vazia. Com UMA coluna para a pesquisa inteira,
+ * essas 2 ficavam sem identificador, e uma delas era faixa A de um comprador.
+ *
+ * `acharColunaDeEmail` continua devolvendo uma coluna só: o envio ao Meta
+ * (`lead-capi-envio.ts`) e o mapa de participantes (`stage-event-config.ts`)
+ * não mudam.
+ */
+export function colunasDeEmail(headers: string[], mapeada?: string, linhas?: string[][]): number[] {
+  return escolhidaEDepoisAsOutras(headers, acharColunaDeEmail(headers, mapeada, linhas), ehCabecalhoDeEmail);
+}
+
+/**
+ * O mesmo de `colunasDeEmail`, para o telefone (whatsapp/telefone/celular): a
+ * de `acharColunaDeTelefone` primeiro, depois as outras. A Captação Gratuita
+ * casa por telefone quando o e-mail não casa, e a pesquisa tem o mesmo par
+ * (`phone` do link e "E o seu WhatsApp com DDD" do formulário).
+ */
+export function colunasDeTelefone(headers: string[], mapeada?: string, linhas?: string[][]): number[] {
+  return escolhidaEDepoisAsOutras(headers, acharColunaDeTelefone(headers, mapeada, linhas), ehCabecalhoDeTelefone);
 }
 
 /**
@@ -125,10 +179,7 @@ export function acharColunaDeTelefone(
   /** As linhas, para a mapeada não vencer estando morta. Ver `escolherColuna`. */
   linhas?: string[][],
 ): number {
-  return escolherColuna(headers, mapeada, (hs) => hs.findIndex((h) => {
-    const n = semAcento(h);
-    return n.includes("whatsapp") || n.includes("telefone") || n.includes("celular");
-  }), linhas);
+  return escolherColuna(headers, mapeada, (hs) => hs.findIndex(ehCabecalhoDeTelefone), linhas);
 }
 
 /**

@@ -177,20 +177,34 @@ export function leadsDasPlanilhasUnidas(
 
 /**
  * Junta a faixa de cada linha (`classificarLeads`) com o e-mail e o telefone da
- * mesma linha da pesquisa. Os índices das colunas vêm de `acharColunaDeEmail` /
- * `acharColunaDeTelefone`, como no envio ao Meta (`lead-capi-envio.ts`).
+ * mesma linha da pesquisa.
+ *
+ * Cada identificador aceita uma coluna ou uma LISTA de colunas em ordem de
+ * preferência (`colunasDeEmail` / `colunasDeTelefone`): vale, linha a linha, a
+ * primeira célula preenchida. A pesquisa pode ter o e-mail do link e o e-mail
+ * da pergunta do formulário em colunas diferentes, cada linha preenchendo um
+ * só (Story 18.105, correção de 03/12/2026). Com a escolhida primeiro, a linha
+ * que tem as duas lê a escolhida — o mesmo valor de antes.
  */
 export function respostasComFaixa(
   rows: readonly string[][],
   classificados: readonly { linha: number; faixa: string | null }[],
-  iEmail: number,
-  iTelefone: number,
+  iEmail: number | readonly number[],
+  iTelefone: number | readonly number[],
 ): RespostaComFaixa[] {
-  const celula = (row: readonly string[] | undefined, i: number) =>
-    row && i >= 0 ? (row[i] ?? "").trim() : "";
+  const colunasDoEmail = typeof iEmail === "number" ? [iEmail] : iEmail;
+  const colunasDoTelefone = typeof iTelefone === "number" ? [iTelefone] : iTelefone;
+  const primeiraPreenchida = (row: readonly string[] | undefined, colunas: readonly number[]): string => {
+    if (!row) return "";
+    for (const i of colunas) {
+      const valor = i >= 0 ? (row[i] ?? "").trim() : "";
+      if (valor) return valor;
+    }
+    return "";
+  };
   return classificados.map((c) => ({
-    email: celula(rows[c.linha], iEmail),
-    telefone: celula(rows[c.linha], iTelefone),
+    email: primeiraPreenchida(rows[c.linha], colunasDoEmail),
+    telefone: primeiraPreenchida(rows[c.linha], colunasDoTelefone),
     faixa: c.faixa,
   }));
 }

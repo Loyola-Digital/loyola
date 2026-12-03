@@ -34,6 +34,7 @@ import {
   leadsDosCompradores,
   motivoDaListaDeCompradores,
   motivoDaListaDeLeads,
+  respostasComFaixa,
 } from "../utils/faixas-por-dia.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -558,5 +559,95 @@ describe("Story 18.105 — rota faixas-por-dia na Captação Paga e a lista vazi
       expect(corpo.motivo).toBeUndefined();
       expect(corpo).toMatchObject({ configurado: true, fonte: "leads", porDia: [], respostas: 9, casadas: 0, semLead: 9 });
     });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Parte 4 — correção de 03/12/2026: o identificador lido linha a linha
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * A pesquisa com DUAS colunas de e-mail e DUAS de telefone, como a da etapa
+ * conferida em produção: a do link (mapeada) e a pergunta do formulário. Cada
+ * linha preenche uma delas.
+ */
+const PESQUISA_DUAS_COLUNAS = {
+  headers: ["E-mail", "WhatsApp", "faixa", "Agora seu e-mail de cadastro", "E o seu WhatsApp com DDD"],
+  rows: [
+    ["", "", "A", "a@x.com", ""], // e-mail SÓ na pergunta do formulário
+    ["d@x.com", "", "D", "c@x.com", ""], // as duas preenchidas: vale a mapeada (d, não c)
+    ["", "", "B", "", "(11) 98765-4321"], // telefone SÓ na pergunta do formulário
+  ],
+};
+
+describe("Story 18.105 — respostasComFaixa lê o e-mail e o telefone linha a linha", () => {
+  const classificados = PESQUISA_DUAS_COLUNAS.rows.map((r, linha) => ({ linha, faixa: r[2] }));
+
+  it("coluna escolhida vazia → a próxima candidata preenchida; as duas cheias → a escolhida (ordem)", () => {
+    expect(respostasComFaixa(PESQUISA_DUAS_COLUNAS.rows, classificados, [0, 3], [1, 4])).toEqual([
+      { email: "a@x.com", telefone: "", faixa: "A" },
+      { email: "d@x.com", telefone: "", faixa: "D" },
+      { email: "", telefone: "(11) 98765-4321", faixa: "B" },
+    ]);
+  });
+
+  it("a ordem da lista manda: com a pergunta do formulário primeiro, a linha com as duas lê a outra", () => {
+    expect(respostasComFaixa(PESQUISA_DUAS_COLUNAS.rows, classificados, [3, 0], [4, 1])[1].email).toBe("c@x.com");
+  });
+
+  it("reversão: uma coluna só (o comportamento antigo) deixa as linhas da pergunta sem identificador", () => {
+    expect(respostasComFaixa(PESQUISA_DUAS_COLUNAS.rows, classificados, 0, 1)).toEqual([
+      { email: "", telefone: "", faixa: "A" },
+      { email: "d@x.com", telefone: "", faixa: "D" },
+      { email: "", telefone: "", faixa: "B" },
+    ]);
+  });
+
+  it("índice -1 e linha inexistente não quebram", () => {
+    expect(respostasComFaixa([], [{ linha: 0, faixa: "A" }], [-1, 3], [])).toEqual([{ email: "", telefone: "", faixa: "A" }]);
+  });
+});
+
+describe("Story 18.105 — rota faixas-por-dia com e-mail e telefone em duas colunas (correção de 03/12/2026)", () => {
+  it("Paga: a resposta com e-mail só na pergunta do formulário casa com o comprador; a com as duas usa a mapeada", async () => {
+    preparar();
+    SHEETS.set("pesq", PESQUISA_DUAS_COLUNAS);
+    const res = await faixas();
+    expect(res.json()).toEqual({
+      desde: "2026-04-11",
+      ate: "2026-05-10",
+      configurado: true,
+      fonte: "compradores",
+      porDia: [
+        { dia: "2026-05-01", ab: 1, d: 0 }, // a (A), pelo e-mail da pergunta do formulário
+        { dia: "2026-05-04", ab: 0, d: 1 }, // d (D), pela mapeada — c (02/05) não entra
+      ],
+      // A linha só com telefone tem identificador, mas a fonte de vendas não tem telefone.
+      respostas: 3,
+      casadas: 2,
+      semLead: 1,
+    });
+    expect(res.body).not.toMatch(/@|98765/);
+  });
+
+  it("Gratuita: a resposta com telefone só na pergunta do formulário casa com o lead pelo telefone", async () => {
+    preparar({
+      stageType: "free",
+      planilhasDaEtapa: [
+        { id: "l1", type: "leads", spreadsheetId: "leads-1", columnMapping: { email: "Email", phone: "Telefone", date: "Data" } },
+      ],
+    });
+    SHEETS.set("pesq", PESQUISA_DUAS_COLUNAS);
+    SHEETS.set("leads-1", { headers: ["Email", "Telefone", "Data"], rows: [["", "11987654321", "05/05/2026"]] });
+    const res = await faixas();
+    expect(res.json()).toMatchObject({
+      configurado: true,
+      fonte: "leads",
+      porDia: [{ dia: "2026-05-05", ab: 1, d: 0 }],
+      respostas: 3,
+      casadas: 1,
+      semLead: 2,
+    });
+    expect(res.body).not.toMatch(/@|98765/);
   });
 });

@@ -21,7 +21,7 @@ import { applyMetaTax } from "../utils/meta-tax.js";
 import { phoneTail } from "../utils/lead-origin.js";
 import { inicioDaJanela } from "@loyola-x/shared";
 import { businessToday } from "../utils/sale-date.js";
-import { acharColunaDeEmail, acharColunaDeTelefone } from "../services/colunas-da-pesquisa.js";
+import { colunasDeEmail, colunasDeTelefone } from "../services/colunas-da-pesquisa.js";
 import {
   CAMPOS_DE_LEADS_DA_API,
   buscarPlanilhasDeLeads,
@@ -1905,11 +1905,14 @@ export default fp(async function leadScoringRoutes(fastify) {
         resolvePrecomputedBandColumn(schema, survey.columnMapping),
       );
       const mapeamento = (survey.columnMapping ?? {}) as { email?: string; phone?: string; telefone?: string };
+      // Story 18.105 (correção de 03/12/2026): e-mail e telefone lidos linha a
+      // linha — a coluna escolhida primeiro e, vazia naquela linha, a próxima
+      // coluna de e-mail/telefone da pesquisa. Vale para a Paga e a Gratuita.
       const respostas = respostasComFaixa(
         pesquisa.rows,
         classificados,
-        acharColunaDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
-        acharColunaDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
+        colunasDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
+        colunasDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
       );
 
       // AC3: os leads da coluna `Total Leads`. Todas as planilhas `leads`, sem
