@@ -39,6 +39,12 @@ import {
 } from "../services/lp-do-anuncio.js";
 import { avaliarCura, curarCacheDeLpEmSegundoPlano } from "../services/lp-cache-selfheal.js";
 import { montarLpPorAnuncio } from "../utils/lp-por-anuncio.js";
+import { CREATIVE_PERF_SCOPE } from "../utils/cache-da-creative-performance.js";
+import {
+  atribuirVendasAosAnuncios,
+  estadoDaAtribuicao,
+  type VendasPorLpDaEtapa,
+} from "../utils/vendas-por-lp.js";
 import { recortarLinhasPelaJanela } from "../utils/janela-das-linhas.js";
 import { businessToday } from "../utils/sale-date.js";
 import { buscarPlanilhasDeLeads, lerPlanilhasDeLeads } from "../utils/planilhas-de-leads.js";
@@ -78,10 +84,15 @@ import {
  * Sem subir, o cache serviria o número só por ad_id (1 lead no `bbe-m1-out26`)
  * por até 2 h depois do deploy.
  *
+ * `:v9` (Story 18.104) = a resposta ganha `vendasPorLp` (estado da atribuição
+ * e o que ficou de fora), e a venda chega à LP também sem planilha de leads.
+ * Sem subir, o cache serviria a resposta sem o campo (a tabela fica como era)
+ * por até 2 h depois do deploy.
+ *
  * A troca esfria também a tabela de Criativos (mesma entrada): a primeira
  * abertura depois do deploy paga a Meta ao vivo.
  */
-export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v8";
+export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v9";
 
 export function chaveDoCacheCreativePerformance(stageId: string, days: number): string {
   return `${stageId}:${days}:${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
@@ -103,7 +114,7 @@ const querySchema = z.object({
 // caro e lento a cada abertura do dash. Guardamos a resposta montada em
 // public_metrics_cache e servimos instantâneo por CACHE_TTL. A 1ª abertura
 // (ou refresh) paga; as próximas leem do banco. Zero mudança nos números.
-const CREATIVE_PERF_SCOPE = "creative-performance";
+// Story 18.104: o escopo mora com a invalidação (`cache-da-creative-performance.ts`).
 // TTL longo: depois de semeado uma vez, o dash abre INSTANTÂNEO por 2h sem
 // re-bater na Meta (o botão Atualizar força fresco na hora). Evita o "loading
 // infinito" que vinha de recomputar ao vivo a cada abertura.
@@ -491,24 +502,171 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         // de 20 medidas em 19/10/2026 — devolvia `leads: 0` em todo criativo.
         // O que depende de venda (faturamento, ingressos, LP) segue guardado
         // pelos próprios `if (salesData && …)` abaixo.
-        if (leadsSheet) {
-          let leadsData, salesData;
-          try {
-            [leadsData, salesData] = await Promise.all([
-              lerPlanilhasDeLeads(planilhasDeLeads),
-              salesSheet
-                ? readSheetData(salesSheet.spreadsheetId, salesSheet.sheetName)
-                : Promise.resolve(null),
-            ]);
-          } catch (err) {
-            fastify.log.warn(
-              { err },
-              "creative-performance: falha lendo planilhas — seguindo com leads=0",
-            );
-            leadsData = null;
-            salesData = null;
+        //
+        // Story 18.104 (AC8): as duas leituras são independentes. Antes era um
+        // `Promise.all` dentro de `if (leadsSheet)`: sem planilha de leads, ou
+        // com a de leads falhando, a venda nem era lida e a tabela de LPs
+        // mostrava 0 venda em toda LP, sem dizer por quê.
+        const [leituraLeads, leituraVendas] = await Promise.allSettled([
+          leadsSheet ? lerPlanilhasDeLeads(planilhasDeLeads) : Promise.resolve(null),
+          salesSheet
+            ? readSheetData(salesSheet.spreadsheetId, salesSheet.sheetName)
+            : Promise.resolve(null),
+        ]);
+        if (leituraLeads.status === "rejected") {
+          fastify.log.warn(
+            { err: leituraLeads.reason },
+            "creative-performance: falha lendo a planilha de leads — seguindo com leads=0",
+          );
+        }
+        if (leituraVendas.status === "rejected") {
+          fastify.log.warn(
+            { err: leituraVendas.reason },
+            "creative-performance: falha lendo a planilha de vendas — vendas por LP em \"—\"",
+          );
+        }
+        const leadsData = leituraLeads.status === "fulfilled" ? leituraLeads.value : null;
+        const salesData = leituraVendas.status === "fulfilled" ? leituraVendas.value : null;
+
+        const salesMapping = salesData && salesSheet ? (salesSheet.columnMapping as {
+          email: string;
+          transactionId?: string;
+          valorBruto?: string;
+          valorLiquido?: string;
+          utm_content?: string;
+          // Story 18.55: produto (order bump) e data (compra mais recente)
+          productName?: string;
+          dataVenda?: string;
+        }) : null;
+
+        function findCol(headers: string[], name: string | undefined): number {
+          if (!name) return -1;
+          const normalized = name.trim().toLowerCase();
+          return headers.findIndex(
+            (h) => h.trim().toLowerCase() === normalized,
+          );
+        }
+
+        const saleEmailIdx = salesMapping ? findCol(salesData!.headers, salesMapping.email) : -1;
+        const saleBrutoIdx = salesMapping ? findCol(salesData!.headers, salesMapping.valorBruto) : -1;
+        const saleLiquidoIdx = salesMapping ? findCol(salesData!.headers, salesMapping.valorLiquido) : -1;
+        const saleUtmContentIdx = salesMapping ? findCol(salesData!.headers, salesMapping.utm_content) : -1;
+        const saleTxIdx = salesMapping ? findCol(salesData!.headers, salesMapping.transactionId) : -1;
+        // Story 18.55: colunas de produto (order bump) e data da venda
+        const saleProductIdx = salesMapping ? findCol(salesData!.headers, salesMapping.productName) : -1;
+        const saleDataIdx = salesMapping ? findCol(salesData!.headers, salesMapping.dataVenda) : -1;
+
+        // Story 18.85 (AC1/AC3): vendas, ingressos e leads no MESMO período
+        // do investimento ao lado — `inicioDaJanela(days, hoje)` no fuso do
+        // negócio. As LINHAS são recortadas antes de qualquer contagem
+        // (inclusive do `computeCreativeSalesMetrics`): como a janela termina
+        // hoje, a compra mais recente de quem comprou no período está no
+        // período, e o Único não muda de dono. Coluna de data não mapeada ou
+        // ausente do cabeçalho → sem recorte (PO-04).
+        const hoje = businessToday();
+        const vendasNaJanela = salesData
+          ? recortarLinhasPelaJanela(salesData.rows, saleDataIdx, days, hoje)
+          : null;
+
+        // 5a-bis. Story 18.49: atribuição DIRETA de revenue pelo `co=`
+        // (utm_content) da própria VENDA → ad_id → ad_name. Resolve
+        // Faturamento/ROAS zerados na Paga: o comprador frequentemente NÃO é
+        // um lead popup, então o cruzamento por email do lead (5a/5b) falhava
+        // e o revenue caía pra 0. Quando há `co=` na venda, esta fonte
+        // SUBSTITUI o cruzamento por email (evita dupla contagem). Sem `co=`,
+        // mantém o fallback legacy.
+        //
+        // Story 18.104: a regra (dedup, recompra, valor ≤ 0 fora) mora em
+        // `atribuirVendasAosAnuncios`, que também conta o que ficou de fora
+        // (AC4/AC5). O estado diz à tabela de LPs se o 0 é zero (AC3).
+        let revenueFromSaleContent = false;
+        const vendasPorLp: VendasPorLpDaEtapa = {
+          estado: estadoDaAtribuicao({
+            temPlanilha: !!salesSheet,
+            leu: !!salesData,
+            indiceUtmContent: saleUtmContentIdx,
+          }),
+          semValor: 0,
+          semAnuncio: 0,
+        };
+        if (salesData && salesMapping && saleUtmContentIdx !== -1) {
+          const atribuidas = atribuirVendasAosAnuncios(
+            vendasNaJanela!.linhas,
+            {
+              utmContent: saleUtmContentIdx,
+              email: saleEmailIdx,
+              bruto: saleBrutoIdx,
+              liquido: saleLiquidoIdx,
+              tx: saleTxIdx,
+            },
+            (adId) => campaignByAdId.has(adId),
+          );
+          vendasPorLp.semValor = atribuidas.semValor;
+          vendasPorLp.semAnuncio = atribuidas.semAnuncio;
+          // Story 18.50/18.83: a mesma venda por anúncio (tabela por URL) e
+          // por LP×temperatura do nome da campanha (`lpBreakdown`).
+          for (const [adId, v] of atribuidas.porAnuncio) {
+            vendasPorAnuncio.set(adId, v);
+            const { lpName, temperature } = lpAndTempFromCampaignName(campaignByAdId.get(adId));
+            const key = `${lpName}__${temperature}`;
+            const agg = salesByLp.get(key) ?? { vendas: 0, faturamento: 0 };
+            agg.vendas += v.vendas;
+            agg.faturamento += v.faturamento;
+            salesByLp.set(key, agg);
           }
 
+          // Story 18.55: Único/Total por criativo (regras 18.51a).
+          creativeSaleMetrics = computeCreativeSalesMetrics(
+            vendasNaJanela!.linhas,
+            {
+              utmContent: saleUtmContentIdx,
+              email: saleEmailIdx,
+              bruto: saleBrutoIdx,
+              liquido: saleLiquidoIdx,
+              tx: saleTxIdx,
+              product: saleProductIdx,
+              date: saleDataIdx,
+            },
+            (salesSheet?.orderBumpProducts as string[] | null | undefined) ?? [],
+          );
+          // AC1: revenue legado = Fat. Total. Vs 18.49: recompra deixa de
+          // acumular no último ad (last-write) — cada compra fica no
+          // criativo do próprio co=. Total do stage inalterado.
+          for (const [adId, v] of creativeSaleMetrics.revenueTotalByAdId) {
+            revenueByAdId.set(adId, v);
+          }
+          // Story 18.60: agrega os 4 mapas por ad_id (18.55) em LP×temperatura,
+          // reusando a mesma cadeia adId → campanha → LP da atribuição acima.
+          // O ÚNICO já foi resolvido a 1 adId por email em
+          // computeCreativeSalesMetrics, então somar por LP não duplica.
+          const addUniqueToLp = (
+            adIdMap: Map<string, number>,
+            field: "ingressosUnicos" | "ingressosTotais" | "revenueUnico" | "revenueTotal",
+          ) => {
+            for (const [adId, val] of adIdMap) {
+              const campaignName = campaignByAdId.get(adId);
+              if (!campaignName) continue;
+              const { lpName, temperature } = lpAndTempFromCampaignName(campaignName);
+              const key = `${lpName}__${temperature}`;
+              const agg = salesUniqueByLp.get(key) ?? {
+                ingressosUnicos: 0,
+                ingressosTotais: 0,
+                revenueUnico: 0,
+                revenueTotal: 0,
+              };
+              agg[field] += val;
+              salesUniqueByLp.set(key, agg);
+            }
+          };
+          addUniqueToLp(creativeSaleMetrics.ingressosTotaisByAdId, "ingressosTotais");
+          addUniqueToLp(creativeSaleMetrics.ingressosUnicosByAdId, "ingressosUnicos");
+          addUniqueToLp(creativeSaleMetrics.revenueTotalByAdId, "revenueTotal");
+          addUniqueToLp(creativeSaleMetrics.revenueUnicoByAdId, "revenueUnico");
+          revenueFromSaleContent = true;
+          revenueSource = "sale_content";
+        }
+
+        if (leadsSheet) {
           // Debug: Log sheet data info
           if (leadsData) {
             fastify.log.info({
@@ -541,25 +699,6 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
               // Story 18.85: a data do lead (o `$type` da coluna já tem o campo).
               date?: string;
             };
-            const salesMapping = salesData && salesSheet ? (salesSheet.columnMapping as {
-              email: string;
-              transactionId?: string;
-              valorBruto?: string;
-              valorLiquido?: string;
-              utm_content?: string;
-              // Story 18.55: produto (order bump) e data (compra mais recente)
-              productName?: string;
-              dataVenda?: string;
-            }) : null;
-
-            function findCol(headers: string[], name: string | undefined): number {
-              if (!name) return -1;
-              const normalized = name.trim().toLowerCase();
-              return headers.findIndex(
-                (h) => h.trim().toLowerCase() === normalized,
-              );
-            }
-
             const leadEmailIdx = findCol(leadsData.headers, leadsMapping.email);
             const leadUtmContentIdx = findCol(
               leadsData.headers,
@@ -567,29 +706,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
             );
             const leadUtmTermIdx = findCol(leadsData.headers, leadsMapping.utm_term);
             const leadUtmSourceIdx = findCol(leadsData.headers, leadsMapping.utm_source);
-            const saleEmailIdx = salesMapping ? findCol(salesData!.headers, salesMapping.email) : -1;
-            const saleBrutoIdx = salesMapping ? findCol(salesData!.headers, salesMapping.valorBruto) : -1;
-            const saleLiquidoIdx = salesMapping ? findCol(salesData!.headers, salesMapping.valorLiquido) : -1;
-            const saleUtmContentIdx = salesMapping ? findCol(salesData!.headers, salesMapping.utm_content) : -1;
-            const saleTxIdx = salesMapping ? findCol(salesData!.headers, salesMapping.transactionId) : -1;
-            // Story 18.55: colunas de produto (order bump) e data da venda
-            const saleProductIdx = salesMapping ? findCol(salesData!.headers, salesMapping.productName) : -1;
-            const saleDataIdx = salesMapping ? findCol(salesData!.headers, salesMapping.dataVenda) : -1;
-
-            // Story 18.85 (AC1/AC3): vendas, ingressos e leads no MESMO período
-            // do investimento ao lado — `inicioDaJanela(days, hoje)` no fuso do
-            // negócio. As LINHAS são recortadas antes de qualquer contagem
-            // (inclusive do `computeCreativeSalesMetrics`): como a janela termina
-            // hoje, a compra mais recente de quem comprou no período está no
-            // período, e o Único não muda de dono. Coluna de data não mapeada ou
-            // ausente do cabeçalho → sem recorte (PO-04).
-            const hoje = businessToday();
             const leadDateIdx = findCol(leadsData.headers, leadsMapping.date);
             const leadsNaJanela = recortarLinhasPelaJanela(leadsData.rows, leadDateIdx, days, hoje);
-            const vendasNaJanela = salesData
-              ? recortarLinhasPelaJanela(salesData.rows, saleDataIdx, days, hoje)
-              : null;
-
             // Story 18.89 (AC1): leads pagos por anúncio, com a chave de dedup
             // (e-mail) — o grupo soma os seus anúncios sem contar a mesma
             // pessoa duas vezes (`leadsPagosDoCriativo`, passo 7).
@@ -598,119 +716,6 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
               utmSource: leadUtmSourceIdx,
               email: leadEmailIdx,
             });
-
-            // 5a-bis. Story 18.49: atribuição DIRETA de revenue pelo `co=`
-            // (utm_content) da própria VENDA → ad_id → ad_name. Resolve
-            // Faturamento/ROAS zerados na Paga: o comprador frequentemente NÃO é
-            // um lead popup, então o cruzamento por email do lead (5a/5b) falhava
-            // e o revenue caía pra 0. A planilha de vendas (`n8n-kiwify-captação`)
-            // já tem `co=`, `valorBruto` e a chave de dedup (transactionId/email,
-            // mesma estratégia da Story 18.48 — recompras acumulam, não duplicam).
-            // Quando há `co=` na venda, esta fonte SUBSTITUI o cruzamento por
-            // email (evita dupla contagem). Sem `co=`, mantém o fallback legacy.
-            let revenueFromSaleContent = false;
-            if (salesData && salesMapping && saleUtmContentIdx !== -1) {
-              // Story 18.50: contabiliza 1 venda (dedupada) na LP herdada do
-              // co= → campanha do anúncio. Vendas sem co= que case com anúncio
-              // do stage ficam fora (orgânico/recuperação não têm campanha paga).
-              const attributeSaleToLp = (adId: string, value: number) => {
-                const campaignName = campaignByAdId.get(adId);
-                if (!campaignName) return;
-                const porAnuncio = vendasPorAnuncio.get(adId) ?? { vendas: 0, faturamento: 0 };
-                porAnuncio.vendas += 1;
-                porAnuncio.faturamento += value;
-                vendasPorAnuncio.set(adId, porAnuncio);
-                const { lpName, temperature } = lpAndTempFromCampaignName(campaignName);
-                const key = `${lpName}__${temperature}`;
-                const agg = salesByLp.get(key) ?? { vendas: 0, faturamento: 0 };
-                agg.vendas += 1;
-                agg.faturamento += value;
-                salesByLp.set(key, agg);
-              };
-              // dedup por transactionId (preferido) ou email — espelha a 18.48.
-              // Story 18.55: este loop agora alimenta SÓ a atribuição por LP
-              // (18.50, semântica intacta). O revenue por criativo passou pro
-              // computeCreativeSalesMetrics abaixo (Fat. Total linha-a-linha).
-              const saleDedup = new Map<string, { adId: string; value: number }>();
-              for (const row of vendasNaJanela!.linhas) {
-                const adId = utmContentEfetivo(row[saleUtmContentIdx] ?? "");
-                if (!adId) continue;
-                const bruto = saleBrutoIdx !== -1 ? parseNumber(row[saleBrutoIdx]) : 0;
-                const liquido = saleLiquidoIdx !== -1 ? parseNumber(row[saleLiquidoIdx]) : 0;
-                const value = bruto > 0 ? bruto : liquido;
-                if (value <= 0) continue;
-
-                const email = saleEmailIdx !== -1 ? normalizeEmail(row[saleEmailIdx] ?? "") : "";
-                const txId = saleTxIdx !== -1 ? (row[saleTxIdx] ?? "").trim() : "";
-                const dedupKey = txId ? `tx|${txId}` : email ? `email|${email}` : null;
-
-                if (!dedupKey) {
-                  // sem chave de dedup → atribui direto (não há como deduplicar)
-                  attributeSaleToLp(adId, value);
-                  continue;
-                }
-                const existing = saleDedup.get(dedupKey);
-                if (existing) {
-                  existing.value += value; // recompra: acumula no mesmo registro
-                  existing.adId = adId; // last-write do ad (espelha lastDate da 18.48)
-                } else {
-                  saleDedup.set(dedupKey, { adId, value });
-                }
-              }
-              for (const { adId, value } of saleDedup.values()) {
-                attributeSaleToLp(adId, value);
-              }
-
-              // Story 18.55: Único/Total por criativo (regras 18.51a).
-              creativeSaleMetrics = computeCreativeSalesMetrics(
-                vendasNaJanela!.linhas,
-                {
-                  utmContent: saleUtmContentIdx,
-                  email: saleEmailIdx,
-                  bruto: saleBrutoIdx,
-                  liquido: saleLiquidoIdx,
-                  tx: saleTxIdx,
-                  product: saleProductIdx,
-                  date: saleDataIdx,
-                },
-                (salesSheet?.orderBumpProducts as string[] | null | undefined) ?? [],
-              );
-              // AC1: revenue legado = Fat. Total. Vs 18.49: recompra deixa de
-              // acumular no último ad (last-write) — cada compra fica no
-              // criativo do próprio co=. Total do stage inalterado.
-              for (const [adId, v] of creativeSaleMetrics.revenueTotalByAdId) {
-                revenueByAdId.set(adId, v);
-              }
-              // Story 18.60: agrega os 4 mapas por ad_id (18.55) em LP×temperatura,
-              // reusando a mesma cadeia adId → campanha → LP do attributeSaleToLp.
-              // O ÚNICO já foi resolvido a 1 adId por email em
-              // computeCreativeSalesMetrics, então somar por LP não duplica.
-              const addUniqueToLp = (
-                adIdMap: Map<string, number>,
-                field: "ingressosUnicos" | "ingressosTotais" | "revenueUnico" | "revenueTotal",
-              ) => {
-                for (const [adId, val] of adIdMap) {
-                  const campaignName = campaignByAdId.get(adId);
-                  if (!campaignName) continue;
-                  const { lpName, temperature } = lpAndTempFromCampaignName(campaignName);
-                  const key = `${lpName}__${temperature}`;
-                  const agg = salesUniqueByLp.get(key) ?? {
-                    ingressosUnicos: 0,
-                    ingressosTotais: 0,
-                    revenueUnico: 0,
-                    revenueTotal: 0,
-                  };
-                  agg[field] += val;
-                  salesUniqueByLp.set(key, agg);
-                }
-              };
-              addUniqueToLp(creativeSaleMetrics.ingressosTotaisByAdId, "ingressosTotais");
-              addUniqueToLp(creativeSaleMetrics.ingressosUnicosByAdId, "ingressosUnicos");
-              addUniqueToLp(creativeSaleMetrics.revenueTotalByAdId, "revenueTotal");
-              addUniqueToLp(creativeSaleMetrics.revenueUnicoByAdId, "revenueUnico");
-              revenueFromSaleContent = true;
-              revenueSource = "sale_content";
-            }
 
             // 5a. Agrega vendas por email (bruto preferido; liquido como fallback)
             // Fallback legacy (Gratuita / planilhas sem `co=`): cruza email do
@@ -1241,6 +1246,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           creatives,
           lpBreakdown,
           lpPorAnuncio,
+          // Story 18.104 (AC3–AC5): por que as vendas por LP são o que são.
+          vendasPorLp,
           summary: {
             totalSpend,
             totalLeads,

@@ -62,6 +62,13 @@ import {
   descreverSemLink,
   type SemLinkDaLinha,
 } from "@/lib/utils/lps-do-lancamento";
+import {
+  comVendas,
+  motivoSemVendasPorLp,
+  notaDoTotal,
+  tooltipDaColuna,
+  type VendasPorLpDaEtapa,
+} from "@/lib/utils/vendas-por-lp";
 
 /** Story 18.60: inteiro pt-BR para colunas de contagem (Ing. Únicos/Totais, LP View). */
 function formatInt(value: number | null | undefined): string {
@@ -110,6 +117,12 @@ interface LpPerformanceTableProps {
    * (resultado ÷ cliques no link). As outras telas mostram as duas taxas novas.
    */
   taxaAntiga?: boolean;
+  /**
+   * Story 18.104: estado da atribuição de venda. Fora de `ok`, as colunas de
+   * venda da Paga mostram "—" com o motivo; com `ok`, o Total conta as vendas
+   * que ficaram de fora. Ausente = como antes.
+   */
+  vendasPorLp?: VendasPorLpDaEtapa;
 }
 
 /**
@@ -690,8 +703,12 @@ export function LpPerformanceTable({
   fontesPorEtapa,
   onFirstExpand,
   taxaAntiga = false,
+  vendasPorLp,
 }: LpPerformanceTableProps) {
   const isPaid = stageType === "paid";
+  // Story 18.104 (AC3): sem atribuição, venda é "—" (a Gratuita não tem coluna de venda).
+  const motivoSemVendas = isPaid ? motivoSemVendasPorLp(vendasPorLp) : null;
+  const notaDoTotalDeVendas = isPaid ? notaDoTotal(vendasPorLp) : null;
   // Story 18.83: modo URL = a API mandou a URL do anúncio (linhas com `lpKey`).
   // Sem ela, a tabela é a de antes — rótulos da campanha, com o lápis.
   const modoUrl = rows.some((r) => r.lpKey !== undefined);
@@ -764,7 +781,7 @@ export function LpPerformanceTable({
         correcoes: row.correcoes,
         status: row.status,
         campanhasAtivas: row.campanhasAtivas,
-        values: {
+        values: comVendas({
           investimento: row.investimento,
           ingressosUnicos: row.ingressosUnicos ?? 0,
           ingressosTotais: row.ingressosTotais ?? 0,
@@ -784,7 +801,7 @@ export function LpPerformanceTable({
           leads: row.leads ?? 0,
           cpl: m.cpl ?? null,
           status: row.status === "active" || row.status === "paused" ? RANK_DO_STATUS[row.status] : null,
-        },
+        }, motivoSemVendas),
       };
     });
     return computed.sort((a, b) => {
@@ -797,7 +814,7 @@ export function LpPerformanceTable({
       const bv = b.values[sortCol] ?? 0;
       return sortDir === "asc" ? av - bv : bv - av;
     });
-  }, [rows, isPaid, sortCol, sortDir]);
+  }, [rows, isPaid, sortCol, sortDir, motivoSemVendas]);
 
   // Story 18.62: linha "Total" no rodapé. Aditivas = soma dos inputs crus de
   // TODAS as `rows` (não `sortedRows` → imune ao sort, AC4); derivadas =
@@ -850,7 +867,7 @@ export function LpPerformanceTable({
           lpViews: sum.lpViews,
           leads: sum.leads,
         });
-    return {
+    return comVendas({
       investimento: sum.investimento,
       ingressosUnicos: sum.ingressosUnicos,
       ingressosTotais: sum.ingressosTotais,
@@ -871,8 +888,8 @@ export function LpPerformanceTable({
       cpl: m.cpl ?? null,
       // Story 18.97: status não soma — o Total fica vazio nessa coluna.
       status: null,
-    };
-  }, [rows, isPaid]);
+    }, motivoSemVendas);
+  }, [rows, isPaid, motivoSemVendas]);
 
   if (isLoading) {
     return <div className="p-4 text-center text-gray-500">Carregando...</div>;
@@ -924,7 +941,7 @@ export function LpPerformanceTable({
               <TableHead
                 key={col.key}
                 onClick={() => handleSort(col.key)}
-                title={col.tooltip}
+                title={tooltipDaColuna(col.key, col.tooltip, motivoSemVendas)}
                 className="text-right cursor-pointer select-none hover:text-foreground"
               >
                 <span className="inline-flex items-center justify-end gap-1">
@@ -1042,7 +1059,8 @@ export function LpPerformanceTable({
           <TableFooter>
             <TableRow className="border-t-2 bg-muted/50 font-semibold hover:bg-muted/50">
               {expansivel && <TableCell className="px-1" />}
-              <TableCell className="font-semibold">Total</TableCell>
+              {/* Story 18.104 (AC4/AC5): o tooltip conta as vendas que não entram em LP. */}
+              <TableCell className={notaDoTotalDeVendas ? "font-semibold cursor-help" : "font-semibold"} title={notaDoTotalDeVendas ?? undefined}>Total</TableCell>
               <TableCell />
               {columns.map((col) => (
                 <TableCell key={col.key} className="text-right tabular-nums font-semibold">

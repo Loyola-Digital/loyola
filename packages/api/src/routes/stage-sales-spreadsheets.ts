@@ -9,6 +9,7 @@ import {
   projectMembers,
 } from "../db/schema.js";
 import { readSheetData, clearSheetDataCache } from "../services/google-sheets.js";
+import { esquecerCreativePerformanceDaEtapa } from "../utils/cache-da-creative-performance.js";
 
 // ============================================================
 // SCHEMAS
@@ -257,6 +258,12 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
         })
         .returning();
 
+      // Story 18.104 (AC6): a tabela de LPs/Criativos guarda a resposta por 2 h;
+      // depois de mudar a planilha de vendas, a próxima abertura recalcula.
+      await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
+
       return reply.code(201).send(shapeRow(row));
     }
   );
@@ -285,6 +292,12 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
             eq(stageSalesSpreadsheets.subtype, params.data.subtype)
           )
         );
+
+      // Story 18.104 (AC6): a tabela de LPs/Criativos guarda a resposta por 2 h;
+      // depois de mudar a planilha de vendas, a próxima abertura recalcula.
+      await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
 
       return reply.code(204).send();
     }
@@ -315,6 +328,12 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
             eq(stageSalesSpreadsheets.stageId, params.data.stageId)
           )
         );
+
+      // Story 18.104 (AC6): a tabela de LPs/Criativos guarda a resposta por 2 h;
+      // depois de mudar a planilha de vendas, a próxima abertura recalcula.
+      await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
 
       return reply.code(204).send();
     }
@@ -400,6 +419,12 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
           )
         )
         .returning();
+
+      // Story 18.104 (AC6): a tabela de LPs/Criativos guarda a resposta por 2 h;
+      // depois de mudar a planilha de vendas, a próxima abertura recalcula.
+      await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
 
       return reply.code(200).send(shapeRow(row));
     }

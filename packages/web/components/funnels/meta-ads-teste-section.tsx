@@ -1173,7 +1173,7 @@ function TesteLpSection({
   const [publicoFilter, setPublicoFilter] = useState<"todos" | "hot" | "cold">("todos");
   // Story 18.94: Vídeo / Estático / Todos pelo nome do anúncio — vale junto com o Hot/Cold.
   const [midiaFilter, setMidiaFilter] = useState<TipoDeMidia>(FILTRO_DE_MIDIA_PADRAO);
-  const { lps, isLoading, cache, correcoes } = useLpPerformanceData({ projectId, funnelId, stageId, days, publicoFilter, midiaFilter });
+  const { lps, isLoading, cache, correcoes, vendasPorLp } = useLpPerformanceData({ projectId, funnelId, stageId, days, publicoFilter, midiaFilter });
   // Mini-funil por LP: só busca depois que alguém expande a primeira linha.
   const [funilPedido, setFunilPedido] = useState(false);
   const lpFunnel = useLpFunnel(projectId, funnelId, stageId, days, funilPedido);
@@ -1224,6 +1224,7 @@ function TesteLpSection({
           taxaAntiga
           rows={lps}
           stageType={isPaid ? "paid" : "free"}
+          vendasPorLp={vendasPorLp}
           isLoading={false}
           lpLinks={lpLinks}
           onSaveLpLink={handleSaveLpLink}

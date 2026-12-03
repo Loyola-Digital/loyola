@@ -24,6 +24,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApiClient } from "@/lib/hooks/use-api-client";
+import type { VendasPorLpDaEtapa } from "@/lib/utils/vendas-por-lp";
 import { useCrossReferenceLeads } from "@/lib/hooks/useCrossReferenceLeads";
 import { useFunnelStage } from "@/lib/hooks/use-funnel-stages";
 import { applyMetaAdsTax } from "@/lib/utils/funnel-metrics";
@@ -52,6 +53,8 @@ interface LpPerformanceResult {
   modo: "url" | "rotulo";
   /** Correções por campanha em vigor na etapa (campaign_id → URL). */
   correcoes: Record<string, string>;
+  /** Story 18.104: estado da atribuição de venda (ausente = API anterior). */
+  vendasPorLp?: VendasPorLpDaEtapa;
 }
 
 interface UseLpPerformanceDataOptions {
@@ -208,5 +211,6 @@ export function useLpPerformanceData({
     isLoading: creativesQuery.isLoading || leadsQuery.isLoading,
     error: creativesQuery.error?.message || leadsQuery.error,
     cache: creativesQuery.data?._cache,
+    vendasPorLp: creativesQuery.data?.vendasPorLp,
   };
 }

@@ -734,4 +734,15 @@
 // acumulado do comprador). Só contagens — nenhum `app_user_id`. Campo aditivo:
 // com a API antiga as colunas de venda da tabela mostram "—" com o aviso de
 // versão. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 64;
+//
+// v65 (Story 18.104 — Testes de LPs com vendas zeradas; sem migration):
+// `GET …/stages/:stageId/creative-performance` ganha `vendasPorLp: { estado,
+// semValor, semAnuncio }`. `estado` diz se a venda chegou às LPs (`ok`) ou por
+// que não (`sem_planilha`, `sem_coluna_utm_content`, `falha_leitura`): com ele
+// a tabela de LPs mostra "—" com o motivo em vez de 0. `semValor` e
+// `semAnuncio` contam as vendas da janela que ficaram de fora (valor ≤ 0, regra
+// da 18.49; sem anúncio da etapa). Só contagens. A venda chega à LP também sem
+// planilha de leads (antes dava 0). Campo aditivo: com a API antiga a tabela
+// fica como era. Se a 18.103 (também 65) mergear antes, esta passa para 66.
+// `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 65;

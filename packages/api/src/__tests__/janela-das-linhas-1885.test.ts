@@ -105,7 +105,10 @@ describe("o fio na rota (AC3/AC5)", () => {
 
   it("os TRÊS laços de venda e o de leads leem as linhas recortadas", () => {
     // Mutação: um laço voltar a `salesData.rows` → aquele número sai sem janela.
-    expect(rota.match(/for \(const row of vendasNaJanela!\.linhas\)/g)).toHaveLength(2);
+    // Story 18.104: o laço do `co=` (18.49/18.50) virou `atribuirVendasAosAnuncios`,
+    // que recebe as mesmas linhas recortadas; fica no `for` só o fallback por e-mail.
+    expect(rota.match(/for \(const row of vendasNaJanela!\.linhas\)/g)).toHaveLength(1);
+    expect(rota).toMatch(/atribuirVendasAosAnuncios\(\s*vendasNaJanela!\.linhas,/);
     expect(rota).toMatch(/computeCreativeSalesMetrics\(\s*vendasNaJanela!\.linhas,/);
     expect(rota).toMatch(/for \(const row of leadsNaJanela\.linhas\)/);
     expect(rota).not.toMatch(/for \(const row of (salesData|leadsData)\.rows\)/);

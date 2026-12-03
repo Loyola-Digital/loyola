@@ -103,7 +103,9 @@ describe("creative-performance — o fio da tabela de LPs (AC1/AC8/AC10)", () =>
   });
 
   it("a venda dedupada do 18.50 é gravada POR ANÚNCIO", () => {
-    expect(rota).toMatch(/vendasPorAnuncio\.set\(adId, porAnuncio\)/);
+    // Story 18.104: a dedup mora em `atribuirVendasAosAnuncios`; a rota grava o
+    // resultado por anúncio.
+    expect(rota).toMatch(/for \(const \[adId, v\] of atribuidas\.porAnuncio\) \{\s*vendasPorAnuncio\.set\(adId, v\);/);
   });
 
   it("`lpPorAnuncio` vai no payload (que é o que o cache guarda)", () => {
