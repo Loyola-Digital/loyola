@@ -1,0 +1,88 @@
+schema: 1
+story: '18.104'
+story_title: 'Desempenho de Testes de LPs com vendas, ingressos e faturamento zerados no dg-pg06'
+gate: CONCERNS
+status_reason: 'O código atende AC2–AC8. A extração da atribuição de venda é provada contra o laço antigo, nas duas ordens. Duas mutações do QA sobrevivem, as duas no fio da rota: o predicado "anúncio da etapa" (TEST-001, medium) e o repasse de `semAnuncio`/`semValor` para a resposta (TEST-002, low). O AC1 está parcial: a H1 foi descartada pelo gestor, mas falta o `_debug` (OPS-001). Nada bloqueia o merge; TEST-001 é barato e deveria entrar antes do push.'
+reviewer: 'Quinn'
+updated: '2026-12-02T23:30:00Z'
+pr: null
+branch: 'feat/18.104-lps-vendas-zeradas (sobre a main local em 8e8426b7)'
+commits: ['7ec81882']
+previous_gate: null
+coderabbit_status: 'SKIPPED (a CLI só roda em WSL/Windows; ambiente macOS, prática desde a 18.54)'
+
+checks:
+  code_review: 'PASS — a regra do `co=` saiu para `utils/vendas-por-lp.ts` sem mudar: o teste compara com uma cópia do laço antigo, na ordem original e invertida. As leituras viraram `Promise.allSettled`, e a atribuição saiu do `if (leadsSheet)`. O escopo do cache passou a morar num único lugar. Só `stage-sales-spreadsheets.ts` grava a tabela de planilhas de venda, e as 4 escritas esquecem o cache depois do write.'
+  unit_tests: 'CONCERNS — 17 testes novos na API e 12 na web; dois testes de fio de outras stories ajustados com a mesma intenção (1883, 1885), e a M3 do QA confirma que o 1885 segue vigiando a janela. Mas M1 e M2 sobrevivem (TEST-001, TEST-002).'
+  acceptance_criteria: 'CONCERNS — AC2–AC8 atendidos no código. AC1 parcial (OPS-001). AC2 só se confere depois do deploy (OPS-002).'
+  no_regressions: 'PASS — web 2793/2793. API 5593/5603: as 10 falhas são as do ambiente local (instagram, instagram-routes, projects, schema, funnel-stages-lead-inputs), as mesmas registradas na 18.96 e na 18.103. Efeito pretendido fora da tabela: etapa com planilha de vendas e sem planilha de leads passa a ter faturamento por criativo.'
+  performance: 'PASS — a única leitura a mais é a da planilha de vendas numa etapa sem planilha de leads (antes não era lida). A atribuição segue O(n) nas linhas da janela. O DELETE do cache usa `project_id` + `scope` + `key LIKE prefixo`.'
+  security: 'PASS — o prefixo do LIKE é o `stageId` validado como UUID pelo zod da rota (sem `%`/`_` de fora). A resposta ganha só contagens. Guest continua barrado nas escritas.'
+  documentation: 'PASS — story com Dev Agent Record, File List, reversões e notas do que muda fora da tabela.'
+  api_contract: 'PASS — campo novo `vendasPorLp` → `API_CONTRACT_VERSION` 64 → 65 com a linha de histórico. Cache `v8` → `v9`. Colisão de número com a 18.103 registrada (OPS-003).'
+
+mutations_by_qa:
+  note: 'Cada mutação foi aplicada num ponto de chamada, com bash, e restaurada com `git checkout --`. Cada execução exigiu a linha "Tests N". Worktree limpo no fim.'
+  results:
+    - 'M1 rota: predicado `(adId) => campaignByAdId.has(adId)` → `() => true` → SOBREVIVE (64/64 verdes). Ver TEST-001.'
+    - 'M2 rota: sem `vendasPorLp.semAnuncio = atribuidas.semAnuncio` → SOBREVIVE (64/64). Ver TEST-002.'
+    - 'M3 rota: atribuição sobre `salesData.rows` (sem janela) → 1 falha (1885)'
+    - 'M4 rota: `leu: true` fixo no estado → 1 falha (18104, fio do estado)'
+    - 'M5 web: Total sem `comVendas` (motivo `null`) → 1 falha (18104, fio da tabela)'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: medium
+    finding: >-
+      O predicado que define "anúncio da etapa" na chamada da rota não tem teste. Trocar
+      `(adId) => campaignByAdId.has(adId)` por `() => true` deixa todas as suítes verdes. O teste da função usa o
+      próprio predicado, e o de fio não olha o argumento. Com a mutação, a tabela por URL não muda
+      (`montarLpPorAnuncio` só lê anúncios da etapa), mas: (1) `semAnuncio` deixa de contar as vendas com `co=` de
+      anúncio de fora, e o tooltip do Total do AC5 subconta exatamente o caso H2 deste chamado; (2) no
+      `lpBreakdown`, `lpAndTempFromCampaignName(undefined)` joga essas vendas em `LPA__unknown`, e a tabela
+      por rótulo (web anterior à 18.83) infla a LPA.
+    recommendation: >-
+      No describe "o fio da rota" de `vendas-por-lp-18104.test.ts`, uma asserção:
+      `expect(rota).toMatch(/atribuirVendasAosAnuncios\(\s*vendasNaJanela!\.linhas,[\s\S]*?\(adId\) => campaignByAdId\.has\(adId\),\s*\);/)`.
+      Depois, repetir a M1: precisa cair.
+  - id: 'TEST-002'
+    severity: low
+    finding: >-
+      O repasse das contagens para a resposta não tem teste de fio. Sem
+      `vendasPorLp.semAnuncio = atribuidas.semAnuncio` (ou o de `semValor`), a API manda 0 e o tooltip do
+      Total some, sem nenhum teste cair. A função conta certo; o que fica sem teste é a ligação.
+    recommendation: 'Asserção de fio para as duas linhas (`vendasPorLp.semValor = atribuidas.semValor;` e a de `semAnuncio`), no mesmo describe. Repetir a M2.'
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      `semValor` conta toda linha com valor ≤ 0, inclusive valor negativo. Se alguma planilha registrar estorno
+      como linha negativa, o tooltip diria "N vendas sem valor na planilha", e isso seria um estorno. Nas
+      planilhas `n8n-kiwify-*` o estorno vem pela coluna de status, com valor positivo, então hoje não acontece.
+    recommendation: 'Nenhuma ação agora. Se aparecer fonte com estorno negativo, separar `valor < 0` (ou excluí-lo da contagem) junto com a story candidata de reembolso na rota das LPs (Fora do escopo).'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'AC1 parcial: a H1 foi descartada pelo gestor (UTM Content mapeada), mas falta registrar `_debug.leadsSheetExists` / `_debug.revenueSource` da página para separar H2 de H6.'
+    recommendation: 'O gestor lê o `_debug` na aba Rede, ou, depois do deploy, o próprio tooltip do Total responde (H2 = "N vendas sem anúncio da etapa" com LPs em 0; H6 = números voltam). Registrar no Dev Agent Record.'
+  - id: 'OPS-002'
+    severity: low
+    finding: 'AC2/T5: a conferência na tela, com a tabela de diferenças contra a Dados diários, só depois do deploy.'
+    recommendation: 'Conferir no dg-pg06 depois do deploy e registrar na story.'
+  - id: 'OPS-003'
+    severity: low
+    finding: 'A 18.103 (branch `feat/18.103-dados-diarios-leads-por-faixa`) também sobe o contrato para 65. A segunda a mergear conflita no `contract.ts`.'
+    recommendation: 'Quem mergear depois passa para 66 e ajusta a linha de histórico (o teste da 18.104 aceita ≥ 65).'
+
+waiver: { active: false }
+
+nfr_validation:
+  security: { status: PASS }
+  performance: { status: PASS }
+  reliability: { status: PASS, notes: 'Falha de leitura de uma planilha não zera mais a outra; falha ao esquecer o cache só avisa no log.' }
+  maintainability: { status: PASS, notes: 'Regra num util puro com equivalência provada; escopo do cache num lugar só.' }
+
+recommendations:
+  immediate:
+    - 'TEST-001 e TEST-002: duas asserções de fio antes do push (QA fix), repetir M1 e M2.'
+  future:
+    - 'Story candidata: reembolso/chargeback na rota das LPs (ela não lê status; a Dados diários lê).'
+    - 'Story candidata (P-3): exigir UTM Content no wizard da Captação, depois de conferir as fontes em produção.'
