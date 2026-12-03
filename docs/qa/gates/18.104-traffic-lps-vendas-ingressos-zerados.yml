@@ -1,20 +1,20 @@
 schema: 1
 story: '18.104'
 story_title: 'Desempenho de Testes de LPs com vendas, ingressos e faturamento zerados no dg-pg06'
-gate: CONCERNS
-status_reason: 'O código atende AC2–AC8. A extração da atribuição de venda é provada contra o laço antigo, nas duas ordens. Duas mutações do QA sobrevivem, as duas no fio da rota: o predicado "anúncio da etapa" (TEST-001, medium) e o repasse de `semAnuncio`/`semValor` para a resposta (TEST-002, low). O AC1 está parcial: a H1 foi descartada pelo gestor, mas falta o `_debug` (OPS-001). Nada bloqueia o merge; TEST-001 é barato e deveria entrar antes do push.'
+gate: PASS
+status_reason: 'Re-check depois do QA fix 1 (e62b03a5). TEST-001 e TEST-002 fechados com dois testes de fio. O QA repetiu as mutações com variantes próprias (predicado `adId.length > 0`; `semAnuncio = 0`), e as duas caem. Ficam abertos só itens low: REQ-001 (estorno negativo, hoje inexistente) e OPS-001..003 (o `_debug` do AC1, a conferência do AC2 depois do deploy e o número do contrato contra a 18.103). O primeiro gate foi CONCERNS pelos dois testes.'
 reviewer: 'Quinn'
-updated: '2026-12-02T23:30:00Z'
+updated: '2026-12-02T23:55:00Z'
 pr: null
 branch: 'feat/18.104-lps-vendas-zeradas (sobre a main local em 8e8426b7)'
-commits: ['7ec81882']
-previous_gate: null
+commits: ['7ec81882', '68af696f', 'e62b03a5']
+previous_gate: 'CONCERNS (2026-12-02, TEST-001 medium, TEST-002 low)'
 coderabbit_status: 'SKIPPED (a CLI só roda em WSL/Windows; ambiente macOS, prática desde a 18.54)'
 
 checks:
   code_review: 'PASS — a regra do `co=` saiu para `utils/vendas-por-lp.ts` sem mudar: o teste compara com uma cópia do laço antigo, na ordem original e invertida. As leituras viraram `Promise.allSettled`, e a atribuição saiu do `if (leadsSheet)`. O escopo do cache passou a morar num único lugar. Só `stage-sales-spreadsheets.ts` grava a tabela de planilhas de venda, e as 4 escritas esquecem o cache depois do write.'
-  unit_tests: 'CONCERNS — 17 testes novos na API e 12 na web; dois testes de fio de outras stories ajustados com a mesma intenção (1883, 1885), e a M3 do QA confirma que o 1885 segue vigiando a janela. Mas M1 e M2 sobrevivem (TEST-001, TEST-002).'
-  acceptance_criteria: 'CONCERNS — AC2–AC8 atendidos no código. AC1 parcial (OPS-001). AC2 só se confere depois do deploy (OPS-002).'
+  unit_tests: 'PASS (re-check) — M1 e M2 caem depois do QA fix 1. Antes: 17 testes novos na API e 12 na web; dois testes de fio de outras stories ajustados com a mesma intenção (1883, 1885), e a M3 do QA confirma que o 1885 segue vigiando a janela. Mas M1 e M2 sobrevivem (TEST-001, TEST-002).'
+  acceptance_criteria: 'PASS — AC2–AC8 atendidos no código. AC1 parcial (OPS-001). AC2 só se confere depois do deploy (OPS-002).'
   no_regressions: 'PASS — web 2793/2793. API 5593/5603: as 10 falhas são as do ambiente local (instagram, instagram-routes, projects, schema, funnel-stages-lead-inputs), as mesmas registradas na 18.96 e na 18.103. Efeito pretendido fora da tabela: etapa com planilha de vendas e sem planilha de leads passa a ter faturamento por criativo.'
   performance: 'PASS — a única leitura a mais é a da planilha de vendas numa etapa sem planilha de leads (antes não era lida). A atribuição segue O(n) nas linhas da janela. O DELETE do cache usa `project_id` + `scope` + `key LIKE prefixo`.'
   security: 'PASS — o prefixo do LIKE é o `stageId` validado como UUID pelo zod da rota (sem `%`/`_` de fora). A resposta ganha só contagens. Guest continua barrado nas escritas.'
@@ -29,10 +29,13 @@ mutations_by_qa:
     - 'M3 rota: atribuição sobre `salesData.rows` (sem janela) → 1 falha (1885)'
     - 'M4 rota: `leu: true` fixo no estado → 1 falha (18104, fio do estado)'
     - 'M5 web: Total sem `comVendas` (motivo `null`) → 1 falha (18104, fio da tabela)'
+    - 'Re-check M1′ predicado `(adId) => adId.length > 0` → 1 falha (fio novo do TEST-001)'
+    - 'Re-check M2′ `vendasPorLp.semAnuncio = 0` → 1 falha (fio novo do TEST-002)'
 
 top_issues:
   - id: 'TEST-001'
     severity: medium
+    status: 'fechado no QA fix 1 (e62b03a5): M1 e M1′ caem'
     finding: >-
       O predicado que define "anúncio da etapa" na chamada da rota não tem teste. Trocar
       `(adId) => campaignByAdId.has(adId)` por `() => true` deixa todas as suítes verdes. O teste da função usa o
@@ -47,6 +50,7 @@ top_issues:
       Depois, repetir a M1: precisa cair.
   - id: 'TEST-002'
     severity: low
+    status: 'fechado no QA fix 1 (e62b03a5): M2 e M2′ caem'
     finding: >-
       O repasse das contagens para a resposta não tem teste de fio. Sem
       `vendasPorLp.semAnuncio = atribuidas.semAnuncio` (ou o de `semValor`), a API manda 0 e o tooltip do
@@ -82,7 +86,7 @@ nfr_validation:
 
 recommendations:
   immediate:
-    - 'TEST-001 e TEST-002: duas asserções de fio antes do push (QA fix), repetir M1 e M2.'
+    - 'Nenhuma. Depois do deploy: OPS-001 (o `_debug` ou o tooltip do Total no dg-pg06) e OPS-002 (AC2).'
   future:
     - 'Story candidata: reembolso/chargeback na rota das LPs (ela não lê status; a Dados diários lê).'
     - 'Story candidata (P-3): exigir UTM Content no wizard da Captação, depois de conferir as fontes em produção.'
