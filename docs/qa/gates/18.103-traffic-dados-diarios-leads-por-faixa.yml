@@ -1,0 +1,81 @@
+schema: 1
+story: '18.103'
+story_title: 'Leads A+B e Leads D por dia na Dados diários da Captação Paga e da Gratuita'
+gate: PASS
+status_reason: 'AC1–AC8 e AC10 atendidos. Das 12 mutações do QA, 10 caem; as duas que sobrevivem (M3, M8) mexem no corte da janela na API e não mudam o que a tabela mostra, porque a web só lê e soma os dias exibidos (TEST-001, low). Abertos só itens low: AC9 depois do deploy, o invariante do AC3 na Paga (REQ-001, para o @po) e o número do contrato contra a 18.104.'
+reviewer: 'Quinn'
+updated: '2026-12-03T00:20:00Z'
+pr: null
+branch: 'feat/18.103-dados-diarios-leads-por-faixa (sobre a main local em 8e8426b7)'
+commits: ['eb323ac9']
+previous_gate: null
+coderabbit_status: 'SKIPPED (a CLI só roda em WSL/Windows; ambiente macOS, prática desde a 18.54)'
+
+checks:
+  code_review: 'PASS — a faixa sai de `classificarLeads` + `resolvePrecomputedBandColumn`, a mesma fonte da rota `results` (que também exige `surveyId`). `normaliseDate` foi para o shared e a web reexporta. O telefone entra só na rota nova, por parâmetro opcional `campos` (padrão inalterado para as outras rotas). O fallback sem planilha `leads` usa a primeira vinculada com `passaNoRecorteDasCampanhas`, como `escolherPlanilhasDeLeads`/`ehFallbackSemLeads` da web.'
+  unit_tests: 'PASS — API 14/14, web 16/16 + 18.93 ajustada (variantes com e sem colunas). 10 de 12 mutações do QA caem; M3/M8 sobrevivem sem efeito na tela (TEST-001).'
+  acceptance_criteria: 'PASS — AC1–AC8 e AC10 no código. AC9 é depois do deploy (OPS-001).'
+  no_regressions: 'PASS — web 2797/2797 rodada pelo QA (--testTimeout=60000). API: testes de lead-scoring/planilhas de leads/faixas 51/51 pelo QA; suíte completa 5590/5600 pelo dev, com as 10 falhas do ambiente local de sempre.'
+  performance: 'PASS — uma leitura da pesquisa e uma da(s) planilha(s) de leads por consulta; `staleTime` de 60 s no hook; contagem O(n).'
+  security: 'PASS — mesmo controle de acesso das rotas do Lead Scoring (`getProjectAccess` + `getStage`); a resposta só tem contagens e a janela (AC7). `days` 1–3650 e `ate` YYYY-MM-DD validados pelo zod; o seletor vai até 365.'
+  documentation: 'PASS — Dev Agent Record com desvio da T3 justificado, observação da Paga e File List.'
+  api_contract: 'PASS — rota nova → `API_CONTRACT_VERSION` 64 → 65 com histórico. A 18.104 também usa 65 (OPS-002).'
+
+mutations_by_qa:
+  note: 'Aplicadas com perl num ponto de chamada e restauradas com `git checkout --`; cada execução exigiu a linha "Tests N". Worktree limpo no fim.'
+  results:
+    - 'M1 rota: planilhas `leads` lidas sem `phone` → 1 falha'
+    - 'M2 rota: fallback sem recorte de campanha → 1 falha'
+    - 'M3 rota: contagem com janela aberta (0000-00-00 a 9999-99-99) → SOBREVIVE (ver TEST-001)'
+    - 'M4 rota: ignora o `ate` do navegador → 2 falhas'
+    - 'M5 rota: sem coluna pré-calculada → 1 falha'
+    - 'M6 função: a última resposta vence → 1 falha'
+    - 'M7 função: o último registro do lead vence → 2 falhas'
+    - 'M8 função: sem corte no fim da janela (`dia > janela.ate`) → SOBREVIVE (ver TEST-001)'
+    - 'M9 função: faixa C conta como A+B → 1 falha'
+    - 'M10 web: colunas em `event_capture` → 1 falha'
+    - 'M11 web: janela devolvida não conferida → 1 falha'
+    - 'M12 web: célula 0 em vez de "—" sem conta → 4 falhas'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: low
+    finding: >-
+      O corte da janela na API não tem teste no fim (`dia > janela.ate`) nem no fio da rota (a janela passada a
+      `contarFaixasPorDia`). As duas mutações passam verdes. Na tela não muda nada: a web lê `porDia` só pelos dias
+      exibidos e o total soma os dias exibidos. O efeito seria só no contrato (dias fora da janela em `porDia`),
+      o que contraria a letra do AC8 ("dia fora da janela não entra").
+    recommendation: 'Num próximo toque: um caso em (j) com lead depois do `ate`, e uma asserção de fio `contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate })`.'
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      Nota 6 do dev: na Captação Paga, a coluna ao lado é "Ingressos únicos" (compradores), não leads. O
+      invariante `A+B + D ≤ Total Leads` do AC3 vale contra os leads da planilha, não contra a coluna exibida. Na
+      Gratuita (a etapa do pedido) vale como escrito.
+    recommendation: '@po registra a leitura na story ou no tooltip da Paga, se o gestor estranhar A+B maior que Ingressos únicos.'
+  - id: 'REL-001'
+    severity: low
+    finding: 'O fallback escolhe "a primeira" planilha vinculada sem ORDER BY, como a listagem que a web usa. As duas consultas costumam devolver a mesma ordem, mas o Postgres não garante.'
+    recommendation: 'Nenhuma ação agora; se aparecer divergência, ordenar as duas pelo mesmo critério (story própria, mexe na web também).'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'AC9/T5: conferência com a aba Lead Scoring na etapa `ecfd87d4…`, depois do deploy.'
+    recommendation: 'Registrar os números no Dev Agent Record.'
+  - id: 'OPS-002'
+    severity: low
+    finding: 'A 18.104 (`feat/18.104-lps-vendas-zeradas`) também sobe o contrato para 65.'
+    recommendation: 'A segunda a mergear vai para 66 e ajusta o histórico.'
+
+waiver: { active: false }
+
+nfr_validation:
+  security: { status: PASS }
+  performance: { status: PASS }
+  reliability: { status: PASS, notes: 'Falha de leitura vira `motivo` e "—"; API antiga vira aviso de versão.' }
+  maintainability: { status: PASS, notes: 'Contagem pura; data numa função só (shared); layout de leads das outras rotas intocado.' }
+
+recommendations:
+  immediate: []
+  future:
+    - 'TEST-001 num próximo toque na rota.'
+    - 'AC9 depois do deploy.'
