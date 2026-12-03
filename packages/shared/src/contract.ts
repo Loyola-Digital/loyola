@@ -758,4 +758,21 @@
 // planilha de leads (antes dava 0). Campo aditivo: com a API antiga a tabela
 // fica como era.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 66;
+//
+// v67 (Story 18.105 — Leads A+B e Leads D na Captação Paga pelo comprador do
+// ingresso, e "—" quando não há lista para casar; sem migration. A 18.104 levou
+// a v66 no merge, então esta é a próxima livre): `GET …/stages/:stageId/
+// lead-scoring/faixas-por-dia` ganha `fonte: "leads" | "compradores"` (de onde
+// veio a lista) em toda resposta com `configurado: true`. Na etapa `paid` a lista
+// são os compradores únicos do ingresso — a MESMA conta da coluna "Ingressos
+// únicos" do `sales-data` (extraída para `compradoresUnicosDaEtapa`, sem mudar
+// nenhum número dele), sem a venda manual, casados só por e-mail, no dia do
+// ingresso único —, mesmo com planilha de leads; nas demais etapas, a planilha
+// de leads, como na v65. Regra nova: zero só quando existe lista contra a qual
+// casar; lista vazia → `motivo` (sem planilha de leads / planilha sem leads no
+// recorte; na Paga: sem fonte de vendas / sem ingresso com e-mail no período /
+// leitura das vendas falhando), com `porDia: []`. Só contagens — nenhum e-mail,
+// telefone ou nome. Com a API antiga (v65/v66) a rota responde 200 sem `fonte`:
+// a Gratuita segue com o número; a Paga mostra "—" com o aviso de API atrás.
+// `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 67;

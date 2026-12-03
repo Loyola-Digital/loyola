@@ -330,6 +330,10 @@ export function CrossedFunnelDailyTable({
 }: CrossedFunnelDailyTableProps) {
   // Story 18.31: Condicionais por etapa (paid = Captação Paga, free = Captação Gratuita)
   const isPaidCapture = ehCaptacaoPaga(stageType);
+  // Story 18.105 (AC5/AC6): só o tooltip das colunas por faixa muda na Paga; os
+  // rótulos seguem "Leads A+B" / "Leads D" (P-4). `paid` literal: a Captação de
+  // Evento não tem estas colunas (AC1 da 18.103).
+  const faixasDaPaga = stageType === "paid";
   // Story 18.51b: sabe se há planilha de vendas conectada (undefined = sem
   // planilha → AC-BUG.1: exibe "—" em vez de leads sob rótulo "Ingressos").
   const hasSalesData = isPaidCapture && ingressosUnicosByDay !== undefined;
@@ -675,13 +679,13 @@ export function CrossedFunnelDailyTable({
                   <>
                     <TableHead
                       className="text-right min-w-[100px] cursor-help"
-                      title={tooltipDaColuna(faixas, "ab")}
+                      title={tooltipDaColuna(faixas, "ab", faixasDaPaga)}
                     >
                       Leads A+B
                     </TableHead>
                     <TableHead
                       className="text-right min-w-[90px] cursor-help"
-                      title={tooltipDaColuna(faixas, "d")}
+                      title={tooltipDaColuna(faixas, "d", faixasDaPaga)}
                     >
                       Leads D
                     </TableHead>

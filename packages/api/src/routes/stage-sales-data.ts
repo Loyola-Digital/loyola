@@ -19,7 +19,12 @@ import {
   manualSales,
 } from "../db/schema.js";
 import { readSheetData } from "../services/google-sheets.js";
-import { aFonteEhKiwify, fontesDeVendaDaEtapa } from "../services/kiwify-vendas-cache.js";
+import {
+  aFonteEhKiwify,
+  fontesDeVendaDaEtapa,
+  type FonteDeVendas,
+} from "../services/kiwify-vendas-cache.js";
+import type { Database } from "../db/client.js";
 import { temDashboardDeVendas } from "../utils/stage-types.js";
 import { juntarPorComprador } from "../utils/comprador.js";
 import { criarDiarioDeVendas, diarioDeVendasVazio } from "../utils/diario-de-vendas.js";
@@ -270,6 +275,616 @@ const EMPTY_RESPONSE = {
 };
 
 // ============================================================
+// Story 18.105 — AS VENDAS DA ETAPA E OS COMPRADORES ÚNICOS, FORA DO HANDLER
+// ============================================================
+//
+// A conta de "Ingressos únicos" (Story 18.51a) vivia inteira dentro do handler
+// de `sales-data`. A rota `…/lead-scoring/faixas-por-dia` precisa da MESMA
+// lista de compradores na Captação Paga (o lead ali é o comprador do ingresso),
+// e uma segunda conta divergiria na primeira mudança de regra. Então a leitura
+// e o fechamento saíram para cá, sem mudar uma linha da regra: o handler
+// chama `lerVendasDaEtapa` e `fecharIngressosUnicos`, e a rota de faixas chama
+// `compradoresUnicosDaEtapa`, que é a composição das duas.
+
+/** Dia do ingresso: `YYYY-MM-DD` pela data LOCAL do servidor (o `dayKeyOf` de sempre). */
+export function dayKeyOf(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Uma venda da planilha depois do retry-guard e do reembolso (uma entrada do `emailMap`). */
+export interface VendaDaPlanilhaDaEtapa {
+  bruto: number; liquido: number; forma: string; canal: string; utmSource: string | null; utmMedium: string | null; utmTerm: string | null; utmContent: string | null; lastDate: Date | null; txId: string; email: string; product: string;
+  /** Story 41.12 — `"<id da planilha>|<índice da linha>"`, para a camada 2. */
+  ref: string;
+  /** Story 41.12 — recompra do mesmo produto pela mesma pessoa: não soma. */
+  recompra?: boolean;
+}
+
+/** Uma venda manual (PIX) da etapa no período, já sem as reembolsadas. */
+export interface VendaManualDaEtapa {
+  id: string;
+  value: string;
+  saleDate: Date;
+  email: string | null;
+  product: string | null;
+  sellerName: string;
+}
+
+/** O que `lerVendasDaEtapa` leu — tudo o que o handler de `sales-data` consome. */
+export interface VendasDaEtapa {
+  /** As fontes da etapa (planilhas do subtype ou a planilha virtual da Kiwify). */
+  spreadsheets: FonteDeVendas[];
+  /** Story 18.105 — fontes que lançaram erro na leitura (o `sales-data` as pula em silêncio). */
+  fontesComFalha: number;
+  orderBumpSet: Set<string>;
+  isOrderBump: (product: string) => boolean;
+  classificacao: ReturnType<typeof classificadorDeProdutos>;
+  tipoDoProdutoNaVenda: (product: string) => TipoDeProdutoNaVenda;
+  emailMap: Map<string, VendaDaPlanilhaDaEtapa>;
+  planilhasParaCamada2: PlanilhaParaCamada2[];
+  reembolsoBruto: number;
+  reembolsoLiquido: number;
+  vendasReembolsadas: number;
+  debugCounters: {
+    spreadsheetsLoaded: { id: string; name: string; totalRows: number; validRows: number }[];
+    totalRowsRead: number;
+    skippedEmailEmpty: number;
+    skippedDateInvalid: number;
+    skippedDateOutOfRange: number;
+  };
+  anyUsedTxId: boolean;
+  anyUsedEmail: boolean;
+  decisaoCamada2: ReturnType<typeof decidirCamada2DasPlanilhas>;
+  /** Linhas da planilha que contam (sem as recompras da camada 2). */
+  linhasQueContam: VendaDaPlanilhaDaEtapa[];
+  /** Vendas manuais do período (recorte de `days`), sem as reembolsadas. */
+  manualRows: VendaManualDaEtapa[];
+  /** Story 41.12 — `manualRecompra[i]`: a manual `i` repete o produto de uma compra anterior. */
+  manualRecompra: boolean[];
+  /**
+   * Nenhuma linha de planilha (nem reembolso): o `sales-data` devolve vazio
+   * MESMO com venda manual — a saída antecipada de sempre.
+   */
+  semLinhaDePlanilha: boolean;
+}
+
+/**
+ * Lê as vendas da etapa: a fonte (`fontesDeVendaDaEtapa`, planilha do subtype
+ * ou Kiwify), o recorte de `days`, o reembolso/chargeback, o retry do gateway
+ * por `transactionId`, a camada 2 (Story 41.12) e as vendas manuais.
+ *
+ * `null` = a etapa não tem nada para este subtype (nem fonte, nem venda manual):
+ * o `sales-data` responde vazio com `semDados: true`.
+ *
+ * Extraído do handler sem mudar a regra (Story 18.105, AC4): a ordem das
+ * leituras e das exclusões é a mesma, e o teste de igualdade compara a
+ * resposta da rota antes e depois.
+ */
+export async function lerVendasDaEtapa(
+  db: Database,
+  args: { projectId: string; stageId: string; stageType: string; subtypes: string[]; days?: number },
+): Promise<VendasDaEtapa | null> {
+  const { projectId, stageId, stageType, subtypes: requestedSubtypes } = args;
+  // Para subtype 'sales' uma stage pode ter N planilhas; busca todas e
+  // agrega. Pra capture/main_product há no máximo 1 planilha. Story 18.38:
+  // subtype pode ser CSV ("main_product,tmb") → agrega múltiplos subtypes.
+  const spreadsheets = await fontesDeVendaDaEtapa(
+    db,
+    projectId,
+    stageId,
+    await db
+      .select()
+      .from(stageSalesSpreadsheets)
+      .where(
+        and(
+          eq(stageSalesSpreadsheets.stageId, stageId),
+          inArray(stageSalesSpreadsheets.subtype, requestedSubtypes)
+        )
+      ),
+    requestedSubtypes[0]!,
+  );
+
+  if (spreadsheets.length === 0) {
+    // Sem planilha ainda pode haver venda: na Captação de Evento o ingresso
+    // é lançado à mão, não vem de checkout. Sair aqui zerava a etapa inteira
+    // mesmo com ingressos vendidos. Só devolve vazio quando não há NADA —
+    // nem planilha, nem venda manual — pra este subtype.
+    const temManual = deveIncluirVendasManuais(stageType, requestedSubtypes);
+    if (!temManual) return null;
+
+    const [{ n } = { n: 0 }] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(manualSales)
+      // REL-001 (41.12): reembolsada não conta — mesmo critério da réplica.
+      .where(and(eq(manualSales.stageId, stageId), isNull(manualSales.refundedAt)));
+    if (n === 0) return null;
+  }
+
+  let cutoffDate: Date | null = null;
+  if (args.days) {
+    cutoffDate = new Date();
+    cutoffDate.setDate(cutoffDate.getDate() - args.days);
+  }
+
+  // emailMap = uma entrada por VENDA. Chave: `spreadsheetId|tx|<txId>` quando
+  // a coluna transactionId está mapeada (dedup de retry do gateway), senão
+  // `spreadsheetId|row|<índice>` (cada linha = 1 venda). Recompras do mesmo
+  // cliente nunca colapsam — só retries com transactionId idêntico.
+  const emailMap = new Map<string, VendaDaPlanilhaDaEtapa>();
+  // Story 41.12 — as planilhas lidas, inteiras, para a camada 2 decidir a
+  // sobrevivente ANTES do recorte de `days`.
+  const planilhasParaCamada2: PlanilhaParaCamada2[] = [];
+
+  // Story 18.51a: união dos productNames marcados como order bump em todas as
+  // planilhas do subtype (na Paga há 1 planilha "capture"). Match
+  // case-insensitive. Produto NÃO listado = produto da captação (ingresso).
+  const orderBumpSet = new Set<string>();
+  for (const sp of spreadsheets) {
+    for (const p of ((sp.orderBumpProducts as string[] | null) ?? [])) {
+      const norm = p.trim().toLowerCase();
+      if (norm) orderBumpSet.add(norm);
+    }
+  }
+  const isOrderBump = (product: string) => orderBumpSet.has(product.trim().toLowerCase());
+
+  /**
+   * Story 18.69 (AC1/AC2) — o TIPO do produto, no vocabulário de quatro
+   * papéis que o Perpétuo já usa desde a 29.49.
+   *
+   * A Captação Paga guardava uma LISTA (`order_bump_products`) que só
+   * respondia "é bump ou não é". O mapa (`product_types`) responde qual
+   * papel. A migração é por LEITURA: onde houver mapa ele manda; onde só
+   * houver lista, ela vira `order_bump` e o resto é `principal` — que é
+   * exatamente o comportamento de hoje.
+   *
+   * Reescrever os 20 registros num deploy seria risco sem ganho: a leitura
+   * já entrega o resultado.
+   */
+  //
+  // Story 18.70: o default depende da ETAPA. Numa captação, produto não
+  // listado é o ingresso. Numa etapa de Vendas, `ingresso` fazia as vendas
+  // manuais (grafia fora do mapa) derrubarem a ancoragem de todos os
+  // produtos classificados — ver `tipoPadraoDaEtapa`.
+  const classificacao = classificadorDeProdutos(
+    spreadsheets.map((sp) => ({
+      orderBumpProducts: sp.orderBumpProducts as string[] | null,
+      productTypes: sp.productTypes as Record<string, string> | null,
+    })),
+    stageType,
+  );
+  const tipoDoProdutoNaVenda = (product: string): TipoDeProdutoNaVenda =>
+    classificacao.tipoDoProduto(product);
+
+  // Reembolso NÃO deduplica: a pessoa compra (linha paid, id X) e ao reembolsar
+  // volta como NOVA linha refunded com o MESMO id X. Cada linha refunded/
+  // chargeback é um reembolso real (1:1 com as linhas). Fora do emailMap pra
+  // não cair no retry-guard (que trataria o refund como duplicata do paid).
+  let reembolsoBruto = 0;
+  let reembolsoLiquido = 0;
+  let vendasReembolsadas = 0;
+  const refundedTxIds = new Set<string>();
+
+  let anyHasDateFilter = false;
+  /** Story 18.105 — quantas fontes lançaram erro ao ler (para a faixa dizer "falhou", não "vazia"). */
+  let fontesComFalha = 0;
+
+  // Story 28.4: counters de instrumentação (sempre coletados; só retornados se ?debug=1)
+  const debugCounters = {
+    spreadsheetsLoaded: [] as { id: string; name: string; totalRows: number; validRows: number }[],
+    totalRowsRead: 0,
+    skippedEmailEmpty: 0,
+    skippedDateInvalid: 0,
+    skippedDateOutOfRange: 0,
+  };
+  let anyUsedTxId = false;
+  let anyUsedEmail = false;
+
+  for (const spreadsheet of spreadsheets) {
+    const mapping = spreadsheet.columnMapping as {
+      email: string;
+      transactionId?: string;
+      valorBruto?: string;
+      valorLiquido?: string;
+      formaPagamento?: string;
+      canalOrigem?: string;
+      utm_source?: string;
+      utm_medium?: string;
+      utm_term?: string;
+      utm_content?: string;
+      dataVenda?: string;
+      productName?: string;
+      status?: string;
+    };
+
+    let sheetData;
+    try {
+      sheetData = spreadsheet.dados ?? (await readSheetData(spreadsheet.spreadsheetId, spreadsheet.sheetName));
+    } catch {
+      fontesComFalha += 1;
+      continue; // se uma planilha falha, pula e segue agregando as outras
+    }
+
+    const { headers, rows } = sheetData;
+    if (rows.length === 0) continue;
+
+    function colIdx(fieldName: string | undefined): number {
+      if (!fieldName) return -1;
+      return headers.indexOf(fieldName);
+    }
+
+    const emailIdx = colIdx(mapping.email);
+    const txIdx = colIdx(mapping.transactionId);
+    const brutoIdx = colIdx(mapping.valorBruto);
+    const liquidoIdx = colIdx(mapping.valorLiquido);
+    const formaIdx = colIdx(mapping.formaPagamento);
+    const canalIdx = colIdx(mapping.canalOrigem);
+    const utmSourceIdx = colIdx(mapping.utm_source);
+    const utmMediumIdx = colIdx(mapping.utm_medium);
+    const utmTermIdx = colIdx(mapping.utm_term);
+    const utmContentIdx = colIdx(mapping.utm_content);
+    const dataIdx = colIdx(mapping.dataVenda);
+    const productIdx = colIdx(mapping.productName);
+    const statusIdx = colIdx(mapping.status);
+
+    if (emailIdx === -1) continue;
+    if (dataIdx !== -1) anyHasDateFilter = true;
+    planilhasParaCamada2.push({
+      chave: spreadsheet.id,
+      nome: spreadsheet.sheetName,
+      headers,
+      rows,
+      mapping,
+    });
+
+    let validRowsForSheet = 0;
+    let rowIndex = -1;
+
+    for (const row of rows) {
+      rowIndex += 1;
+      debugCounters.totalRowsRead += 1;
+      const email = (row[emailIdx] ?? "").trim().toLowerCase();
+      if (!email) { debugCounters.skippedEmailEmpty += 1; continue; }
+
+      if (cutoffDate && dataIdx !== -1) {
+        const dt = parseDate(row[dataIdx]);
+        if (!dt) { debugCounters.skippedDateInvalid += 1; continue; }
+        if (dt < cutoffDate) { debugCounters.skippedDateOutOfRange += 1; continue; }
+      }
+
+      const bruto = parseNumber(row[brutoIdx] ?? "");
+      const liquido = parseNumber(row[liquidoIdx] ?? "");
+      const forma = (row[formaIdx] ?? "Não informado").trim() || "Não informado";
+      const canal = (row[canalIdx] ?? "Não informado").trim() || "Não informado";
+      const utmSource = sanitizeUtmValue(row[utmSourceIdx]);
+      const utmMedium = utmMediumIdx !== -1 ? sanitizeUtmValue(row[utmMediumIdx]) : null;
+      const utmTerm = utmTermIdx !== -1 ? sanitizeUtmValue(row[utmTermIdx]) : null;
+      const utmContent = utmContentIdx !== -1 ? sanitizeUtmValue(row[utmContentIdx]) : null;
+      const rowDate = dataIdx !== -1 ? parseDate(row[dataIdx]) : null;
+
+      const txId = txIdx >= 0 ? (row[txIdx] ?? "").trim() : "";
+
+      // Reembolso/chargeback: conta cada linha (sem dedup), fora do emailMap.
+      if (statusIdx !== -1 && isRefundBucket(classifyRefundStatus(row[statusIdx], true))) {
+        reembolsoBruto += bruto;
+        reembolsoLiquido += liquido;
+        vendasReembolsadas += 1;
+        if (txId) refundedTxIds.add(txId);
+        continue;
+      }
+
+      // Camada 1: só deduplicamos aqui retries do gateway (mesmo
+      // transactionId, quando a coluna está mapeada). Sem txId, a chave
+      // inclui o índice da linha.
+      //
+      // ⚠️ SUPERSEDIDO em parte (Story 41.12, decisão R5-1 do dono,
+      // 2026-10-02): a Story 28.4 dizia que "recompras do mesmo cliente
+      // (mesmo email/valor) contam como vendas separadas, em vez de colapsar
+      // por email". Para o MESMO PRODUTO isso deixou de valer — a mesma
+      // pessoa não compra duas vezes o mesmo produto (camada 2, a regra do
+      // Debriefing), decidida mais abaixo sobre a planilha inteira por
+      // `decidirCamada2DasPlanilhas`. Produtos diferentes da mesma pessoa
+      // (ingresso + bump) seguem contando separados.
+      //
+      // Story 18.51a: o produto entra na chave por txId em TODAS as etapas
+      // (antes só "sales"). No mesmo pedido, ingresso e order bumps
+      // compartilham o transactionId — sem o produto na chave, o retry-guard
+      // descartava o bump (undercount de vendas/faturamento na Paga). Com o
+      // produto, um retry REAL (mesmo tx + mesmo produto) segue deduplicado,
+      // mas order bump (produto diferente) conta como venda separada.
+      if (txId) anyUsedTxId = true; else anyUsedEmail = true;
+      // productName original (case preservado) da linha, quando a coluna está
+      // mapeada. Usado na dedupKey (por produto) e pra classificar captação
+      // vs order bump.
+      const productNameRaw = productIdx !== -1 ? (row[productIdx] ?? "").trim() : "";
+      const product = productIdx !== -1 ? productNameRaw.toLowerCase() : "";
+      const dedupKey = txId
+        ? `${spreadsheet.id}|tx|${txId}${product ? `|${product}` : ""}`
+        : `${spreadsheet.id}|row|${rowIndex}`;
+
+      // Retry do gateway (mesmo txId já visto) → ignora a duplicata exata.
+      if (txId && emailMap.has(dedupKey)) continue;
+
+      validRowsForSheet += 1;
+      emailMap.set(dedupKey, { bruto, liquido, forma, canal, utmSource, utmMedium, utmTerm, utmContent, lastDate: rowDate, txId, email, product: productNameRaw, ref: refDaLinha(spreadsheet.id, rowIndex) });
+    }
+
+    debugCounters.spreadsheetsLoaded.push({
+      id: spreadsheet.id,
+      name: spreadsheet.spreadsheetName,
+      totalRows: rows.length,
+      validRows: validRowsForSheet,
+    });
+  }
+
+  // Suprime warning se nenhuma planilha tinha mapping de data (var é
+  // declarada pra documentar a intenção, mesmo se não usada hoje).
+  void anyHasDateFilter;
+
+  // Remove das vendas a linha "paid" cujo id foi reembolsado (a compra
+  // reembolsada não é receita realizada).
+  if (refundedTxIds.size > 0) {
+    for (const [key, entry] of emailMap) {
+      if (entry.txId && refundedTxIds.has(entry.txId)) emailMap.delete(key);
+    }
+  }
+
+  // Story 41.12 — camada 2. As vendas manuais entram no universo (depois das
+  // planilhas: a planilha vence por vir antes) — todas as da etapa, sem o
+  // recorte de `days`, pela mesma razão das linhas da planilha. A manual
+  // reembolsada fica fora (REL-001), como na réplica `sales-daily-sync`:
+  // senão ela ocupava a vaga só no card.
+  const incluiManuais = deveIncluirVendasManuais(stageType, requestedSubtypes);
+  const manuaisDaEtapa = incluiManuais
+    ? await db
+        .select({
+          id: manualSales.id,
+          value: manualSales.value,
+          saleDate: manualSales.saleDate,
+          email: manualSales.customerEmail,
+          product: manualSales.product,
+        })
+        .from(manualSales)
+        .where(and(eq(manualSales.stageId, stageId), isNull(manualSales.refundedAt)))
+    : [];
+  const decisaoCamada2 = decidirCamada2DasPlanilhas(
+    planilhasParaCamada2,
+    parseNumber,
+    manuaisDaEtapa.map((m) => ({
+      id: m.id,
+      email: m.email,
+      product: m.product,
+      valor: Number(m.value) || 0,
+      saleDate: m.saleDate ? new Date(m.saleDate) : null,
+    })),
+    { valeNaEtapa: camada2ValeNaEtapa(stageType) },
+  );
+  for (const entry of emailMap.values()) {
+    if (decisaoCamada2.removidas.has(entry.ref)) entry.recompra = true;
+  }
+  /** Linhas da planilha que contam (sem as recompras da camada 2). */
+  const linhasQueContam = [...emailMap.values()].filter((e) => !e.recompra);
+
+  // Story 19.9 ext: soma vendas manuais (PIX direto) no agregado total.
+  // Período = mesmo cutoff usado pra planilha (days param). Sem days =
+  // sem filtro temporal (pega todas).
+  //
+  // Ver `deveIncluirVendasManuais`: a manual conta uma vez, no subtype
+  // principal da etapa.
+  const manualCutoff = args.days
+    ? new Date(Date.now() - args.days * 24 * 60 * 60 * 1000)
+    : null;
+  const manualRows: VendaManualDaEtapa[] = incluiManuais
+    ? await db
+        .select({
+          id: manualSales.id,
+          value: manualSales.value,
+          saleDate: manualSales.saleDate,
+          email: manualSales.customerEmail,
+          product: manualSales.product,
+          sellerName: manualSales.sellerName,
+        })
+        .from(manualSales)
+        // REL-001 (41.12): reembolsada não conta — o mesmo critério do
+        // universo da camada 2 acima e da réplica `sales-daily-sync`.
+        .where(
+          manualCutoff
+            ? and(
+                eq(manualSales.stageId, stageId),
+                isNull(manualSales.refundedAt),
+                gte(manualSales.saleDate, manualCutoff),
+              )
+            : and(eq(manualSales.stageId, stageId), isNull(manualSales.refundedAt)),
+        )
+    : [];
+  // Story 41.12 — venda manual que repete o produto de uma compra anterior da
+  // mesma pessoa (na planilha ou em outra manual) não conta nem soma.
+  const manualRecompra = manualRows.map((mr) => decisaoCamada2.removidas.has(refDaManual(mr.id)));
+
+  return {
+    spreadsheets,
+    fontesComFalha,
+    orderBumpSet,
+    isOrderBump,
+    classificacao,
+    tipoDoProdutoNaVenda,
+    emailMap,
+    planilhasParaCamada2,
+    reembolsoBruto,
+    reembolsoLiquido,
+    vendasReembolsadas,
+    debugCounters,
+    anyUsedTxId,
+    anyUsedEmail,
+    decisaoCamada2,
+    linhasQueContam,
+    manualRows,
+    manualRecompra,
+    semLinhaDePlanilha: emailMap.size === 0 && vendasReembolsadas === 0,
+  };
+}
+
+/** Uma captura única: a compra de captação (não order bump) que vale para o e-mail. */
+export interface CapturaUnica {
+  bruto: number;
+  lastDate: Date | null;
+  utmSource: string | null;
+  /** Veio de venda manual (PIX na mão do vendedor), não da plataforma. */
+  manual?: boolean;
+}
+
+/** Os ingressos únicos fechados: o que o `sales-data` devolve em `ingressosUnicos*`. */
+export interface IngressosUnicos {
+  /** Uma captura por e-mail (a compra mais recente). */
+  capturaByEmail: Map<string, CapturaUnica>;
+  /** Venda manual sem e-mail: cada uma é um ingresso avulso. */
+  capturaNoEmail: CapturaUnica[];
+  ingressosUnicosByDay: Record<string, { pago: number; org: number; semTrack: number; manual: number }>;
+  faturamentoUnicoByDay: Record<string, number>;
+  faturamentoUnico: number;
+  ingressosUnicos: number;
+}
+
+/**
+ * Story 18.51a — ÚNICO = e-mails distintos que compraram produto de CAPTAÇÃO
+ * (não order bump); por e-mail fica a compra mais recente → faturamento único
+ * = o bruto dessa compra (recompra não soma).
+ *
+ * A ordem importa (empate de data: a primeira vista fica) e é a do handler:
+ * as linhas da planilha na ordem do `emailMap`, depois as manuais. A recompra
+ * da camada 2 (Story 41.12) segue disputando o único — por isso a entrada não
+ * olha `recompra`: ingressos/faturamento únicos e a série única por dia não
+ * mudam com a camada 2.
+ */
+export function fecharIngressosUnicos(
+  linhas: Iterable<{ email: string; bruto: number; lastDate: Date | null; utmSource: string | null; product: string }>,
+  manuais: readonly { email: string | null; value: string; saleDate: Date | null; product: string | null }[],
+  isOrderBump: (product: string) => boolean,
+): IngressosUnicos {
+  // Único = uma captura por e-mail (a compra mais recente). Sem e-mail
+  // (manual sem e-mail) não colapsa → cada venda é 1 ingresso avulso, mantido
+  // numa lista à parte (evita chave sintética que poderia colidir com um
+  // customerEmail literal).
+  const capturaByEmail = new Map<string, CapturaUnica>();
+  const capturaNoEmail: CapturaUnica[] = [];
+  const considerCaptura = (
+    email: string,
+    bruto: number,
+    lastDate: Date | null,
+    utmSource: string | null,
+    manual = false,
+  ) => {
+    if (!email) {
+      capturaNoEmail.push({ bruto, lastDate, utmSource, manual });
+      return;
+    }
+    const cur = capturaByEmail.get(email);
+    const newer = !cur || (lastDate != null && (cur.lastDate == null || lastDate > cur.lastDate));
+    if (newer) capturaByEmail.set(email, { bruto, lastDate, utmSource, manual });
+  };
+
+  for (const entry of linhas) {
+    if (!isOrderBump(entry.product)) considerCaptura(entry.email, entry.bruto, entry.lastDate, entry.utmSource);
+  }
+  // Manuais (PIX): único como captação (salvo se product = order bump). Sem
+  // utm_source → a manual tem bucket próprio no fechamento.
+  for (const mr of manuais) {
+    const val = Number(mr.value) || 0;
+    const dt = mr.saleDate ? new Date(mr.saleDate) : null;
+    const prod = (mr.product ?? "").trim();
+    if (!isOrderBump(prod)) considerCaptura((mr.email ?? "").trim().toLowerCase(), val, dt, null, true);
+  }
+
+  // Fecha o único: faturamento único + recortes por dia (e-mail dedup + avulsos).
+  const ingressosUnicosByDay: Record<string, { pago: number; org: number; semTrack: number; manual: number }> = {};
+  const faturamentoUnicoByDay: Record<string, number> = {};
+  let faturamentoUnico = 0;
+  for (const c of [...capturaByEmail.values(), ...capturaNoEmail]) {
+    faturamentoUnico += c.bruto;
+    if (c.lastDate) {
+      const k = dayKeyOf(c.lastDate);
+      const fonte = classifyFonte(c.utmSource);
+      const e = ingressosUnicosByDay[k] ?? { pago: 0, org: 0, semTrack: 0, manual: 0 };
+      // Manual tem bucket próprio; o resto vem da classificação por UTM.
+      if (c.manual) e.manual += 1;
+      else if (fonte === "Pago") e.pago += 1;
+      else if (fonte === "Sem Track") e.semTrack += 1;
+      else e.org += 1;
+      ingressosUnicosByDay[k] = e;
+      faturamentoUnicoByDay[k] = (faturamentoUnicoByDay[k] ?? 0) + c.bruto;
+    }
+  }
+  return {
+    capturaByEmail,
+    capturaNoEmail,
+    ingressosUnicosByDay,
+    faturamentoUnicoByDay,
+    faturamentoUnico,
+    ingressosUnicos: capturaByEmail.size + capturaNoEmail.length,
+  };
+}
+
+/** Um comprador único da etapa, para casar com a pesquisa. O e-mail NÃO sai da API. */
+export interface CompradorUnicoDaEtapa {
+  /** E-mail normalizado (minúsculas, sem espaços nas pontas), ou `""` (manual sem e-mail). */
+  email: string;
+  /** O dia do ingresso único (`dayKeyOf` da compra mais recente), ou `null` sem data. */
+  dia: string | null;
+  /** O bucket da coluna: `manual` não aparece em "Ingressos únicos" (pago + org + semTrack). */
+  origem: "pago" | "org" | "semTrack" | "manual";
+}
+
+export interface CompradoresUnicosDaEtapa {
+  /** Quantas fontes de venda a etapa tem (planilhas do subtype ou a Kiwify). */
+  fontes: number;
+  /** Quantas delas lançaram erro na leitura. */
+  fontesComFalha: number;
+  /** Os compradores únicos, um por e-mail, mais os avulsos sem e-mail. */
+  compradores: CompradorUnicoDaEtapa[];
+  /** O mesmo `ingressosUnicosByDay` que o `sales-data` devolve para a etapa. */
+  ingressosUnicosByDay: Record<string, { pago: number; org: number; semTrack: number; manual: number }>;
+}
+
+/**
+ * Story 18.105 — os compradores únicos da etapa: a MESMA conta da coluna
+ * "Ingressos únicos" (`sales-data`), mesma fonte, mesmo `days`, mesmas
+ * exclusões, mesmo dia (`dayKeyOf`), mesma saída antecipada. Só a API usa a
+ * lista com e-mail; a rota de faixas devolve apenas contagens.
+ */
+export async function compradoresUnicosDaEtapa(
+  db: Database,
+  args: { projectId: string; stageId: string; stageType: string; subtypes: string[]; days?: number },
+): Promise<CompradoresUnicosDaEtapa> {
+  const vendas = await lerVendasDaEtapa(db, args);
+  if (!vendas) return { fontes: 0, fontesComFalha: 0, compradores: [], ingressosUnicosByDay: {} };
+  const base = { fontes: vendas.spreadsheets.length, fontesComFalha: vendas.fontesComFalha };
+  // A saída antecipada do `sales-data`: sem linha de planilha, a coluna fica vazia.
+  if (vendas.semLinhaDePlanilha) return { ...base, compradores: [], ingressosUnicosByDay: {} };
+
+  const unicos = fecharIngressosUnicos(vendas.emailMap.values(), vendas.manualRows, vendas.isOrderBump);
+  const origemDa = (c: CapturaUnica): CompradorUnicoDaEtapa["origem"] => {
+    if (c.manual) return "manual";
+    const fonte = classifyFonte(c.utmSource);
+    return fonte === "Pago" ? "pago" : fonte === "Sem Track" ? "semTrack" : "org";
+  };
+  const compradores: CompradorUnicoDaEtapa[] = [
+    ...[...unicos.capturaByEmail].map(([email, c]) => ({
+      email,
+      dia: c.lastDate ? dayKeyOf(c.lastDate) : null,
+      origem: origemDa(c),
+    })),
+    ...unicos.capturaNoEmail.map((c) => ({
+      email: "",
+      dia: c.lastDate ? dayKeyOf(c.lastDate) : null,
+      origem: origemDa(c),
+    })),
+  ];
+  return { ...base, compradores, ingressosUnicosByDay: unicos.ingressosUnicosByDay };
+}
+
+// ============================================================
 // ROUTE
 // ============================================================
 
@@ -405,313 +1020,40 @@ export default fp(async function stageSalesDataRoutes(fastify) {
         return { ...EMPTY_RESPONSE, semDados: true };
       }
 
-      // Para subtype 'sales' uma stage pode ter N planilhas; busca todas e
-      // agrega. Pra capture/main_product há no máximo 1 planilha. Story 18.38:
-      // subtype pode ser CSV ("main_product,tmb") → agrega múltiplos subtypes.
+      // Story 18.105: a leitura das fontes (planilha do subtype ou Kiwify), o
+      // recorte de `days`, o reembolso, o retry por transactionId, a camada 2
+      // e as vendas manuais saíram para `lerVendasDaEtapa` (acima), que a rota
+      // `…/lead-scoring/faixas-por-dia` também usa: uma conta só de "Ingressos
+      // únicos". Sem nada para o subtype (nem fonte, nem manual) → vazio.
       const requestedSubtypes = parseSubtypes(query.data.subtype);
-      const spreadsheets = await fontesDeVendaDaEtapa(
-        fastify.db,
-        params.data.projectId,
-        params.data.stageId,
-        await fastify.db
-          .select()
-          .from(stageSalesSpreadsheets)
-          .where(
-            and(
-              eq(stageSalesSpreadsheets.stageId, params.data.stageId),
-              inArray(stageSalesSpreadsheets.subtype, requestedSubtypes)
-            )
-          ),
-        requestedSubtypes[0]!,
-      );
-
-      if (spreadsheets.length === 0) {
-        // Sem planilha ainda pode haver venda: na Captação de Evento o ingresso
-        // é lançado à mão, não vem de checkout. Sair aqui zerava a etapa inteira
-        // mesmo com ingressos vendidos. Só devolve vazio quando não há NADA —
-        // nem planilha, nem venda manual — pra este subtype.
-        const temManual = deveIncluirVendasManuais(stage.stageType, requestedSubtypes);
-        if (!temManual) return { ...EMPTY_RESPONSE, semDados: true };
-
-        const [{ n } = { n: 0 }] = await fastify.db
-          .select({ n: sql<number>`count(*)::int` })
-          .from(manualSales)
-          // REL-001 (41.12): reembolsada não conta — mesmo critério da réplica.
-          .where(and(eq(manualSales.stageId, params.data.stageId), isNull(manualSales.refundedAt)));
-        if (n === 0) return { ...EMPTY_RESPONSE, semDados: true };
-      }
-
-      let cutoffDate: Date | null = null;
-      if (query.data.days) {
-        cutoffDate = new Date();
-        cutoffDate.setDate(cutoffDate.getDate() - query.data.days);
-      }
-
-      // emailMap = uma entrada por VENDA. Chave: `spreadsheetId|tx|<txId>` quando
-      // a coluna transactionId está mapeada (dedup de retry do gateway), senão
-      // `spreadsheetId|row|<índice>` (cada linha = 1 venda). Recompras do mesmo
-      // cliente nunca colapsam — só retries com transactionId idêntico.
-      const emailMap = new Map<
-        string,
-        {
-          bruto: number; liquido: number; forma: string; canal: string; utmSource: string | null; utmMedium: string | null; utmTerm: string | null; utmContent: string | null; lastDate: Date | null; txId: string; email: string; product: string;
-          /** Story 41.12 — `"<id da planilha>|<índice da linha>"`, para a camada 2. */
-          ref: string;
-          /** Story 41.12 — recompra do mesmo produto pela mesma pessoa: não soma. */
-          recompra?: boolean;
-        }
-      >();
-      // Story 41.12 — as planilhas lidas, inteiras, para a camada 2 decidir a
-      // sobrevivente ANTES do recorte de `days`.
-      const planilhasParaCamada2: PlanilhaParaCamada2[] = [];
-
-      // Story 18.51a: união dos productNames marcados como order bump em todas as
-      // planilhas do subtype (na Paga há 1 planilha "capture"). Match
-      // case-insensitive. Produto NÃO listado = produto da captação (ingresso).
-      const orderBumpSet = new Set<string>();
-      for (const sp of spreadsheets) {
-        for (const p of ((sp.orderBumpProducts as string[] | null) ?? [])) {
-          const norm = p.trim().toLowerCase();
-          if (norm) orderBumpSet.add(norm);
-        }
-      }
-      const isOrderBump = (product: string) => orderBumpSet.has(product.trim().toLowerCase());
-
-      /**
-       * Story 18.69 (AC1/AC2) — o TIPO do produto, no vocabulário de quatro
-       * papéis que o Perpétuo já usa desde a 29.49.
-       *
-       * A Captação Paga guardava uma LISTA (`order_bump_products`) que só
-       * respondia "é bump ou não é". O mapa (`product_types`) responde qual
-       * papel. A migração é por LEITURA: onde houver mapa ele manda; onde só
-       * houver lista, ela vira `order_bump` e o resto é `principal` — que é
-       * exatamente o comportamento de hoje.
-       *
-       * Reescrever os 20 registros num deploy seria risco sem ganho: a leitura
-       * já entrega o resultado.
-       */
-      //
-      // Story 18.70: o default depende da ETAPA. Numa captação, produto não
-      // listado é o ingresso. Numa etapa de Vendas, `ingresso` fazia as vendas
-      // manuais (grafia fora do mapa) derrubarem a ancoragem de todos os
-      // produtos classificados — ver `tipoPadraoDaEtapa`.
-      const classificacao = classificadorDeProdutos(
-        spreadsheets.map((sp) => ({
-          orderBumpProducts: sp.orderBumpProducts as string[] | null,
-          productTypes: sp.productTypes as Record<string, string> | null,
-        })),
-        stage.stageType,
-      );
-      const tipoDoProdutoNaVenda = (product: string): TipoDeProdutoNaVenda =>
-        classificacao.tipoDoProduto(product);
-
-      // Reembolso NÃO deduplica: a pessoa compra (linha paid, id X) e ao reembolsar
-      // volta como NOVA linha refunded com o MESMO id X. Cada linha refunded/
-      // chargeback é um reembolso real (1:1 com as linhas). Fora do emailMap pra
-      // não cair no retry-guard (que trataria o refund como duplicata do paid).
-      let reembolsoBruto = 0;
-      let reembolsoLiquido = 0;
-      let vendasReembolsadas = 0;
-      const refundedTxIds = new Set<string>();
-
-      let anyHasDateFilter = false;
-
-      // Story 28.4: counters de instrumentação (sempre coletados; só retornados se ?debug=1)
-      const debugCounters = {
-        spreadsheetsLoaded: [] as { id: string; name: string; totalRows: number; validRows: number }[],
-        totalRowsRead: 0,
-        skippedEmailEmpty: 0,
-        skippedDateInvalid: 0,
-        skippedDateOutOfRange: 0,
-      };
-      let anyUsedTxId = false;
-      let anyUsedEmail = false;
-
-      for (const spreadsheet of spreadsheets) {
-        const mapping = spreadsheet.columnMapping as {
-          email: string;
-          transactionId?: string;
-          valorBruto?: string;
-          valorLiquido?: string;
-          formaPagamento?: string;
-          canalOrigem?: string;
-          utm_source?: string;
-          utm_medium?: string;
-          utm_term?: string;
-          utm_content?: string;
-          dataVenda?: string;
-          productName?: string;
-          status?: string;
-        };
-
-        let sheetData;
-        try {
-          sheetData = spreadsheet.dados ?? (await readSheetData(spreadsheet.spreadsheetId, spreadsheet.sheetName));
-        } catch {
-          continue; // se uma planilha falha, pula e segue agregando as outras
-        }
-
-        const { headers, rows } = sheetData;
-        if (rows.length === 0) continue;
-
-        function colIdx(fieldName: string | undefined): number {
-          if (!fieldName) return -1;
-          return headers.indexOf(fieldName);
-        }
-
-        const emailIdx = colIdx(mapping.email);
-        const txIdx = colIdx(mapping.transactionId);
-        const brutoIdx = colIdx(mapping.valorBruto);
-        const liquidoIdx = colIdx(mapping.valorLiquido);
-        const formaIdx = colIdx(mapping.formaPagamento);
-        const canalIdx = colIdx(mapping.canalOrigem);
-        const utmSourceIdx = colIdx(mapping.utm_source);
-        const utmMediumIdx = colIdx(mapping.utm_medium);
-        const utmTermIdx = colIdx(mapping.utm_term);
-        const utmContentIdx = colIdx(mapping.utm_content);
-        const dataIdx = colIdx(mapping.dataVenda);
-        const productIdx = colIdx(mapping.productName);
-        const statusIdx = colIdx(mapping.status);
-
-        if (emailIdx === -1) continue;
-        if (dataIdx !== -1) anyHasDateFilter = true;
-        planilhasParaCamada2.push({
-          chave: spreadsheet.id,
-          nome: spreadsheet.sheetName,
-          headers,
-          rows,
-          mapping,
-        });
-
-        let validRowsForSheet = 0;
-        let rowIndex = -1;
-
-        for (const row of rows) {
-          rowIndex += 1;
-          debugCounters.totalRowsRead += 1;
-          const email = (row[emailIdx] ?? "").trim().toLowerCase();
-          if (!email) { debugCounters.skippedEmailEmpty += 1; continue; }
-
-          if (cutoffDate && dataIdx !== -1) {
-            const dt = parseDate(row[dataIdx]);
-            if (!dt) { debugCounters.skippedDateInvalid += 1; continue; }
-            if (dt < cutoffDate) { debugCounters.skippedDateOutOfRange += 1; continue; }
-          }
-
-          const bruto = parseNumber(row[brutoIdx] ?? "");
-          const liquido = parseNumber(row[liquidoIdx] ?? "");
-          const forma = (row[formaIdx] ?? "Não informado").trim() || "Não informado";
-          const canal = (row[canalIdx] ?? "Não informado").trim() || "Não informado";
-          const utmSource = sanitizeUtmValue(row[utmSourceIdx]);
-          const utmMedium = utmMediumIdx !== -1 ? sanitizeUtmValue(row[utmMediumIdx]) : null;
-          const utmTerm = utmTermIdx !== -1 ? sanitizeUtmValue(row[utmTermIdx]) : null;
-          const utmContent = utmContentIdx !== -1 ? sanitizeUtmValue(row[utmContentIdx]) : null;
-          const rowDate = dataIdx !== -1 ? parseDate(row[dataIdx]) : null;
-
-          const txId = txIdx >= 0 ? (row[txIdx] ?? "").trim() : "";
-
-          // Reembolso/chargeback: conta cada linha (sem dedup), fora do emailMap.
-          if (statusIdx !== -1 && isRefundBucket(classifyRefundStatus(row[statusIdx], true))) {
-            reembolsoBruto += bruto;
-            reembolsoLiquido += liquido;
-            vendasReembolsadas += 1;
-            if (txId) refundedTxIds.add(txId);
-            continue;
-          }
-
-          // Camada 1: só deduplicamos aqui retries do gateway (mesmo
-          // transactionId, quando a coluna está mapeada). Sem txId, a chave
-          // inclui o índice da linha.
-          //
-          // ⚠️ SUPERSEDIDO em parte (Story 41.12, decisão R5-1 do dono,
-          // 2026-10-02): a Story 28.4 dizia que "recompras do mesmo cliente
-          // (mesmo email/valor) contam como vendas separadas, em vez de colapsar
-          // por email". Para o MESMO PRODUTO isso deixou de valer — a mesma
-          // pessoa não compra duas vezes o mesmo produto (camada 2, a regra do
-          // Debriefing), decidida mais abaixo sobre a planilha inteira por
-          // `decidirCamada2DasPlanilhas`. Produtos diferentes da mesma pessoa
-          // (ingresso + bump) seguem contando separados.
-          //
-          // Story 18.51a: o produto entra na chave por txId em TODAS as etapas
-          // (antes só "sales"). No mesmo pedido, ingresso e order bumps
-          // compartilham o transactionId — sem o produto na chave, o retry-guard
-          // descartava o bump (undercount de vendas/faturamento na Paga). Com o
-          // produto, um retry REAL (mesmo tx + mesmo produto) segue deduplicado,
-          // mas order bump (produto diferente) conta como venda separada.
-          if (txId) anyUsedTxId = true; else anyUsedEmail = true;
-          // productName original (case preservado) da linha, quando a coluna está
-          // mapeada. Usado na dedupKey (por produto) e pra classificar captação
-          // vs order bump.
-          const productNameRaw = productIdx !== -1 ? (row[productIdx] ?? "").trim() : "";
-          const product = productIdx !== -1 ? productNameRaw.toLowerCase() : "";
-          const dedupKey = txId
-            ? `${spreadsheet.id}|tx|${txId}${product ? `|${product}` : ""}`
-            : `${spreadsheet.id}|row|${rowIndex}`;
-
-          // Retry do gateway (mesmo txId já visto) → ignora a duplicata exata.
-          if (txId && emailMap.has(dedupKey)) continue;
-
-          validRowsForSheet += 1;
-          emailMap.set(dedupKey, { bruto, liquido, forma, canal, utmSource, utmMedium, utmTerm, utmContent, lastDate: rowDate, txId, email, product: productNameRaw, ref: refDaLinha(spreadsheet.id, rowIndex) });
-        }
-
-        debugCounters.spreadsheetsLoaded.push({
-          id: spreadsheet.id,
-          name: spreadsheet.spreadsheetName,
-          totalRows: rows.length,
-          validRows: validRowsForSheet,
-        });
-      }
-
-      // Suprime warning se nenhuma planilha tinha mapping de data (var é
-      // declarada pra documentar a intenção, mesmo se não usada hoje).
-      void anyHasDateFilter;
-
-      // Remove das vendas a linha "paid" cujo id foi reembolsado (a compra
-      // reembolsada não é receita realizada).
-      if (refundedTxIds.size > 0) {
-        for (const [key, entry] of emailMap) {
-          if (entry.txId && refundedTxIds.has(entry.txId)) emailMap.delete(key);
-        }
-      }
-
-      // Story 41.12 — camada 2. As vendas manuais entram no universo (depois das
-      // planilhas: a planilha vence por vir antes) — todas as da etapa, sem o
-      // recorte de `days`, pela mesma razão das linhas da planilha. A manual
-      // reembolsada fica fora (REL-001), como na réplica `sales-daily-sync`:
-      // senão ela ocupava a vaga só no card.
-      const incluiManuais = deveIncluirVendasManuais(stage.stageType, requestedSubtypes);
-      const manuaisDaEtapa = incluiManuais
-        ? await fastify.db
-            .select({
-              id: manualSales.id,
-              value: manualSales.value,
-              saleDate: manualSales.saleDate,
-              email: manualSales.customerEmail,
-              product: manualSales.product,
-            })
-            .from(manualSales)
-            .where(and(eq(manualSales.stageId, params.data.stageId), isNull(manualSales.refundedAt)))
-        : [];
-      const decisaoCamada2 = decidirCamada2DasPlanilhas(
+      const vendas = await lerVendasDaEtapa(fastify.db, {
+        projectId: params.data.projectId,
+        stageId: params.data.stageId,
+        stageType: stage.stageType,
+        subtypes: requestedSubtypes,
+        days: query.data.days,
+      });
+      if (!vendas) return { ...EMPTY_RESPONSE, semDados: true };
+      const {
+        orderBumpSet,
+        isOrderBump,
+        classificacao,
+        tipoDoProdutoNaVenda,
+        emailMap,
         planilhasParaCamada2,
-        parseNumber,
-        manuaisDaEtapa.map((m) => ({
-          id: m.id,
-          email: m.email,
-          product: m.product,
-          valor: Number(m.value) || 0,
-          saleDate: m.saleDate ? new Date(m.saleDate) : null,
-        })),
-        { valeNaEtapa: camada2ValeNaEtapa(stage.stageType) },
-      );
-      for (const entry of emailMap.values()) {
-        if (decisaoCamada2.removidas.has(entry.ref)) entry.recompra = true;
-      }
-      /** Linhas da planilha que contam (sem as recompras da camada 2). */
-      const linhasQueContam = [...emailMap.values()].filter((e) => !e.recompra);
+        reembolsoBruto,
+        reembolsoLiquido,
+        vendasReembolsadas,
+        debugCounters,
+        anyUsedTxId,
+        anyUsedEmail,
+        decisaoCamada2,
+        linhasQueContam,
+        manualRows,
+        manualRecompra,
+      } = vendas;
 
-      if (emailMap.size === 0 && vendasReembolsadas === 0) {
+      if (vendas.semLinhaDePlanilha) {
         return {
           ...EMPTY_RESPONSE,
           semDados: false,
@@ -861,38 +1203,10 @@ export default fp(async function stageSalesDataRoutes(fastify) {
       const totalBrutoPlanilha = totalBruto;
       const totalLiquidoPlanilha = totalLiquido;
 
-      // Story 19.9 ext: soma vendas manuais (PIX direto) no agregado total.
-      // Período = mesmo cutoff usado pra planilha (days param). Sem days =
-      // sem filtro temporal (pega todas).
-      //
-      // Ver `deveIncluirVendasManuais`: a manual conta uma vez, no subtype
-      // principal da etapa.
-      const manualCutoff = query.data.days
-        ? new Date(Date.now() - query.data.days * 24 * 60 * 60 * 1000)
-        : null;
-      const manualRows = incluiManuais
-        ? await fastify.db
-            .select({
-              id: manualSales.id,
-              value: manualSales.value,
-              saleDate: manualSales.saleDate,
-              email: manualSales.customerEmail,
-              product: manualSales.product,
-              sellerName: manualSales.sellerName,
-            })
-            .from(manualSales)
-            // REL-001 (41.12): reembolsada não conta — o mesmo critério do
-            // universo da camada 2 acima e da réplica `sales-daily-sync`.
-            .where(
-              manualCutoff
-                ? and(
-                    eq(manualSales.stageId, params.data.stageId),
-                    isNull(manualSales.refundedAt),
-                    gte(manualSales.saleDate, manualCutoff),
-                  )
-                : and(eq(manualSales.stageId, params.data.stageId), isNull(manualSales.refundedAt)),
-            )
-        : [];
+      // Story 19.9 ext: as vendas manuais (PIX direto) do período — `manualRows`
+      // e `manualRecompra` — vêm de `lerVendasDaEtapa`, com o mesmo cutoff de
+      // `days` da planilha e sem as reembolsadas. A manual conta uma vez, no
+      // subtype principal da etapa (`deveIncluirVendasManuais`).
       // Mesma regra para a venda manual: quem já comprou pela planilha (ou já
       // tem outra manual) não vira uma venda a mais — o valor entra, a pessoa
       // não. Sem e-mail, cada manual segue sendo uma venda.
@@ -900,7 +1214,6 @@ export default fp(async function stageSalesDataRoutes(fastify) {
       const manuaisVistos = new Set<string>();
       // Story 41.12 — venda manual que repete o produto de uma compra anterior da
       // mesma pessoa (na planilha ou em outra manual) não conta nem soma.
-      const manualRecompra = manualRows.map((mr) => decisaoCamada2.removidas.has(refDaManual(mr.id)));
       const manuaisQueContam = manualRows.filter((_, i) => !manualRecompra[i]);
       const manualConta = manualRows.map((mr, i) => {
         if (manualRecompra[i]) return false;
@@ -940,46 +1253,12 @@ export default fp(async function stageSalesDataRoutes(fastify) {
 
       // ===== Story 18.51a: métricas ÚNICAS vs TOTAIS (etapa Paga) =====
       // ÚNICO = e-mails distintos que compraram produto de CAPTAÇÃO (não order
-      //   bump); por e-mail fica a compra mais recente → faturamento único = o
-      //   bruto dessa compra (recompra não soma).
+      //   bump), a compra mais recente por e-mail — fechado por
+      //   `fecharIngressosUnicos` (Story 18.105), que a rota de faixas por dia
+      //   também usa.
       // TOTAL = todas as vendas (todos produtos, sem dedup e-mail) — já refletido
       //   em totalVendas/totalBruto e no ingressosByDay (Story 18.48). Aqui
       //   derivamos os recortes por dia e por produto que o front (18.51b/c) usa.
-      const dayKeyOf = (date: Date): string => {
-        const y = date.getFullYear();
-        const m = String(date.getMonth() + 1).padStart(2, "0");
-        const d = String(date.getDate()).padStart(2, "0");
-        return `${y}-${m}-${d}`;
-      };
-
-      // Único = uma captura por e-mail (a compra mais recente). Sem e-mail
-      // (manual sem e-mail) não colapsa → cada venda é 1 ingresso avulso, mantido
-      // numa lista à parte (evita chave sintética que poderia colidir com um
-      // customerEmail literal).
-      type Captura = {
-        bruto: number;
-        lastDate: Date | null;
-        utmSource: string | null;
-        /** Veio de venda manual (PIX na mão do vendedor), não da plataforma. */
-        manual?: boolean;
-      };
-      const capturaByEmail = new Map<string, Captura>();
-      const capturaNoEmail: Captura[] = [];
-      const considerCaptura = (
-        email: string,
-        bruto: number,
-        lastDate: Date | null,
-        utmSource: string | null,
-        manual = false,
-      ) => {
-        if (!email) {
-          capturaNoEmail.push({ bruto, lastDate, utmSource, manual });
-          return;
-        }
-        const cur = capturaByEmail.get(email);
-        const newer = !cur || (lastDate != null && (cur.lastDate == null || lastDate > cur.lastDate));
-        if (newer) capturaByEmail.set(email, { bruto, lastDate, utmSource, manual });
-      };
 
       // Ingressos por produto (TOTAIS — todas as linhas) pro tooltip de 18.51b.
       // Chave case-insensitive (mesma dedup do wizard de order bumps), preservando
@@ -1008,11 +1287,9 @@ export default fp(async function stageSalesDataRoutes(fastify) {
         const bump = isOrderBump(entry.product);
         // Story 41.12 — a recompra não soma no total nem por produto, mas segue
         // disputando o "único" (por e-mail): ingressos/faturamento únicos e a
-        // série única por dia não mudam com a camada 2.
-        if (entry.recompra) {
-          if (!bump) considerCaptura(entry.email, entry.bruto, entry.lastDate, entry.utmSource);
-          continue;
-        }
+        // série única por dia não mudam com a camada 2. O único é fechado
+        // abaixo, por `fecharIngressosUnicos`, sobre TODAS as linhas.
+        if (entry.recompra) continue;
         linhasDeVenda.push({
           email: entry.email.trim().toLowerCase(),
           tipo: tipoDoProdutoNaVenda(entry.product),
@@ -1032,7 +1309,6 @@ export default fp(async function stageSalesDataRoutes(fastify) {
           const k = dayKeyOf(entry.lastDate);
           faturamentoTotalByDay[k] = (faturamentoTotalByDay[k] ?? 0) + entry.bruto;
         }
-        if (!bump) considerCaptura(entry.email, entry.bruto, entry.lastDate, entry.utmSource);
       }
 
       // Manuais (PIX): totais sempre; único como captação (salvo se product =
@@ -1043,10 +1319,8 @@ export default fp(async function stageSalesDataRoutes(fastify) {
         const dt = mr.saleDate ? new Date(mr.saleDate) : null;
         const prod = (mr.product ?? "").trim();
         const bump = isOrderBump(prod);
-        if (manualRecompra[i]) {
-          if (!bump) considerCaptura((mr.email ?? "").trim().toLowerCase(), val, dt, null, true);
-          continue;
-        }
+        // A manual recompra também segue disputando o único (fechado abaixo).
+        if (manualRecompra[i]) continue;
         // Venda manual (PIX) não tem UTM — cai em "Sem Track", que é o que ela
         // é. Deixá-la fora subestimaria o faturamento total e a soma do AC5 da
         // 18.67 não fecharia.
@@ -1062,29 +1336,17 @@ export default fp(async function stageSalesDataRoutes(fastify) {
         });
         addProduto(prod || MANUAL_PRODUCT_LABEL, val, bump);
         if (dt) faturamentoTotalByDay[dayKeyOf(dt)] = (faturamentoTotalByDay[dayKeyOf(dt)] ?? 0) + val;
-        if (!bump) considerCaptura((mr.email ?? "").trim().toLowerCase(), val, dt, null, true);
       }
 
       // Fecha o único: faturamento único + recortes por dia (e-mail dedup + avulsos).
-      const ingressosUnicosByDay: Record<string, { pago: number; org: number; semTrack: number; manual: number }> = {};
-      const faturamentoUnicoByDay: Record<string, number> = {};
-      let faturamentoUnico = 0;
-      for (const c of [...capturaByEmail.values(), ...capturaNoEmail]) {
-        faturamentoUnico += c.bruto;
-        if (c.lastDate) {
-          const k = dayKeyOf(c.lastDate);
-          const fonte = classifyFonte(c.utmSource);
-          const e = ingressosUnicosByDay[k] ?? { pago: 0, org: 0, semTrack: 0, manual: 0 };
-          // Manual tem bucket próprio; o resto vem da classificação por UTM.
-          if (c.manual) e.manual += 1;
-          else if (fonte === "Pago") e.pago += 1;
-          else if (fonte === "Sem Track") e.semTrack += 1;
-          else e.org += 1;
-          ingressosUnicosByDay[k] = e;
-          faturamentoUnicoByDay[k] = (faturamentoUnicoByDay[k] ?? 0) + c.bruto;
-        }
-      }
-      const ingressosUnicos = capturaByEmail.size + capturaNoEmail.length;
+      // As linhas na ordem do `emailMap` (recompras incluídas), depois as
+      // manuais — a mesma ordem em que o handler as considerava.
+      const {
+        ingressosUnicosByDay,
+        faturamentoUnicoByDay,
+        faturamentoUnico,
+        ingressosUnicos,
+      } = fecharIngressosUnicos(emailMap.values(), manualRows, isOrderBump);
       const ingressosTotais = totalVendas;
 
       /**
