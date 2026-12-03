@@ -91,6 +91,12 @@ export interface PlanilhaDeLeadsLida {
 /** A união das planilhas já lidas, no layout comum, sem prefixo de id. Pura. */
 export function unirPlanilhasDeLeadsLidas(
   lidas: readonly PlanilhaDeLeadsLida[],
+  /**
+   * Story 18.103: os campos do layout comum. O padrão é o de sempre; quem
+   * precisa de mais um campo (o telefone, na contagem por faixa) pede aqui, sem
+   * mudar o formato que as outras rotas recebem.
+   */
+  campos: readonly CampoDoLayoutComum[] = CAMPOS_DE_LEADS_DA_API,
 ): PlanilhasDeLeadsUnidas {
   const unida = remapearParaLayoutComum(
     lidas.map(({ planilha, dados }) => ({
@@ -98,7 +104,7 @@ export function unirPlanilhasDeLeadsLidas(
       rows: dados.rows ?? [],
       mapeamento: (planilha.columnMapping ?? null) as Record<string, string | undefined> | null,
     })),
-    CAMPOS_DE_LEADS_DA_API,
+    campos,
   );
   const prefixadas = COLUNAS_COM_PREFIXO_DE_ID.map((c) => [c, unida.headers.indexOf(c)] as const).filter(
     ([, i]) => i >= 0,
@@ -134,7 +140,12 @@ export function unirPlanilhasDeLeadsLidas(
 export async function lerPlanilhasDeLeads(
   planilhas: readonly PlanilhaDeLeads[],
   ler: (spreadsheetId: string, sheetName: string) => Promise<{ headers: string[]; rows: string[][] }> = readSheetData,
+  /** Story 18.103: ver `unirPlanilhasDeLeadsLidas`. */
+  campos: readonly CampoDoLayoutComum[] = CAMPOS_DE_LEADS_DA_API,
 ): Promise<PlanilhasDeLeadsUnidas> {
   const dados = await Promise.all(planilhas.map((p) => ler(p.spreadsheetId, p.sheetName)));
-  return unirPlanilhasDeLeadsLidas(planilhas.map((planilha, i) => ({ planilha, dados: dados[i] })));
+  return unirPlanilhasDeLeadsLidas(
+    planilhas.map((planilha, i) => ({ planilha, dados: dados[i] })),
+    campos,
+  );
 }

@@ -84,6 +84,8 @@ import { overrideCplWithUniqueIngressos } from "@/lib/utils/funnel-metrics";
 import { txConvConsolidada, txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { deveMostrarDadosDiarios } from "@/lib/utils/dados-diarios-visivel";
 import { useSurveyAggregation } from "@/lib/hooks/use-survey-aggregation";
+import { useFaixasPorDia } from "@/lib/hooks/use-faixas-por-dia";
+import { deveMostrarColunasDeFaixa } from "@/lib/utils/faixas-por-dia";
 import { useStageSalesData } from "@/lib/hooks/use-stage-sales-data";
 import { useStageSalesByDay } from "@/lib/hooks/use-stage-sales-by-day";
 import { useStageHotColdBuyers } from "@/lib/hooks/use-stage-hot-cold-buyers";
@@ -226,6 +228,9 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
   }, [metrics.totals, ingUnicosByDay]);
 
   const survey = useSurveyAggregation(projectId, funnel.id, stageId ?? null);
+  // Story 18.103: Leads A+B e Leads D na "Dados diários" — só Paga e Gratuita (AC1).
+  const mostraFaixas = deveMostrarColunasDeFaixa(stageType, !!stageId);
+  const faixas = useFaixasPorDia(projectId, funnel.id, stageId, days, mostraFaixas);
   const { data: campaignData } = useTrafficCampaigns(projectId, days);
   const { data: dailyData, isLoading: dailyLoading, isError: dailyError } =
     useCampaignDailyInsightsBulk(projectId, campaignIds.length > 0 ? campaignIds : null, days);
@@ -758,6 +763,7 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
           projectId={projectId}
           funnelId={funnel.id}
           stageType={stageType}
+          faixas={mostraFaixas ? faixas : undefined}
         />
       ) : null}
 

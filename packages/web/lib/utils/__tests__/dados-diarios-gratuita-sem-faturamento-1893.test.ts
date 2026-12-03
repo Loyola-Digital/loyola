@@ -24,9 +24,9 @@ function secao(abre: string, fecha: string): string {
 }
 
 /** Trechos `{isPaidCapture && …}` da seção, do `{` até o `}` que o fecha. */
-function blocosSoDaPaga(trecho: string): string[] {
+function blocosSoDaPaga(trecho: string, abertura: RegExp = /\{isPaidCapture\s*&&/g): string[] {
   const blocos: string[] = [];
-  const re = /\{isPaidCapture\s*&&/g;
+  const re = new RegExp(abertura.source, "g");
   let m: RegExpExecArray | null;
   while ((m = re.exec(trecho)) !== null) {
     let profundidade = 0;
@@ -74,14 +74,25 @@ describe("Story 18.93 — Dados diários da Gratuita sem Faturamento (AC1, AC5)"
   });
 
   it("cabeçalho, linha do dia e total têm o mesmo número de células: 17 na Gratuita, 22 na Paga (AC1, AC3)", () => {
-    const cabecalho = colunas(secao("<TableHeader>", "</TableHeader>"), /<TableHead[\s>]/g);
-    const dia = colunas(secao("<TableBody>", "</TableBody>"), /<TableCell[\s>]|<CelulaConsolidada\b/g);
-    const total = colunas(secao("<TableFooter>", "</TableFooter>"), /<TableCell[\s>]|<CelulaConsolidada\b/g);
+    // Story 18.103: as colunas Leads A+B e Leads D vivem num bloco `{faixas && …}`
+    // (opcional). Sem elas, as contagens da 18.93 seguem; com elas, +2 nas duas.
+    const semFaixas = (s: string) =>
+      blocosSoDaPaga(s, /\{faixas\s*&&/g).reduce((resto, bloco) => resto.replace(bloco, ""), s);
+    const CAB = /<TableHead[\s>]/g;
+    const CEL = /<TableCell[\s>]|<CelulaConsolidada\b/g;
+    for (const [variante, filtro, esperado] of [
+      ["sem as colunas de faixa", semFaixas, { paga: 22, gratuita: 17 }],
+      ["com as colunas de faixa (18.103)", (s: string) => s, { paga: 24, gratuita: 19 }],
+    ] as const) {
+      const cabecalho = colunas(filtro(secao("<TableHeader>", "</TableHeader>")), CAB);
+      const dia = colunas(filtro(secao("<TableBody>", "</TableBody>")), CEL);
+      const total = colunas(filtro(secao("<TableFooter>", "</TableFooter>")), CEL);
 
-    // Alinhamento: o rodapé e as linhas espelham o cabeçalho nas duas variantes.
-    expect(dia).toEqual(cabecalho);
-    expect(total).toEqual(cabecalho);
-    // Contagens fixadas pelos AC1 (Gratuita 18 → 17) e AC3 (Paga segue com 22).
-    expect(cabecalho).toEqual({ paga: 22, gratuita: 17 });
+      // Alinhamento: o rodapé e as linhas espelham o cabeçalho nas duas variantes.
+      expect(dia, variante).toEqual(cabecalho);
+      expect(total, variante).toEqual(cabecalho);
+      // Contagens fixadas pelos AC1 (Gratuita 18 → 17) e AC3 (Paga segue com 22).
+      expect(cabecalho, variante).toEqual(esperado);
+    }
   });
 });
