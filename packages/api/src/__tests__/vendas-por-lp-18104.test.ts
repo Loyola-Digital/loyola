@@ -171,6 +171,19 @@ describe("Story 18.104 — o fio da rota (AC8, AC7 g/i)", () => {
     expect(rota.indexOf("creativeSaleMetrics = computeCreativeSalesMetrics(")).toBeLessThan(soComLeads);
   });
 
+  it("só anúncio de campanha da etapa recebe venda (QA TEST-001)", () => {
+    // Sem o predicado, a venda com `co=` de fora deixa de contar em `semAnuncio`
+    // (o caso H2 do chamado) e infla a LPA do `lpBreakdown`.
+    expect(rota).toMatch(
+      /atribuirVendasAosAnuncios\(\s*vendasNaJanela!\.linhas,[\s\S]*?\(adId\) => campaignByAdId\.has\(adId\),\s*\);/,
+    );
+  });
+
+  it("as contagens de fora vão para a resposta (QA TEST-002)", () => {
+    expect(rota).toMatch(/vendasPorLp\.semValor = atribuidas\.semValor;/);
+    expect(rota).toMatch(/vendasPorLp\.semAnuncio = atribuidas\.semAnuncio;/);
+  });
+
   it("o estado sai do `estadoDaAtribuicao` e vai na resposta", () => {
     expect(rota).toMatch(/estado: estadoDaAtribuicao\(\{\s*temPlanilha: !!salesSheet,\s*leu: !!salesData,\s*indiceUtmContent: saleUtmContentIdx,/);
     expect(rota).toMatch(/\n\s+vendasPorLp,\n\s+summary: \{/);
