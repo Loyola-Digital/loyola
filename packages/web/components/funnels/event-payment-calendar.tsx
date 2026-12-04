@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, CalendarClock } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CalendarClock, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -11,7 +11,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SalePaymentsDialog } from "@/components/funnels/sale-payments-dialog";
 import { useManualSales } from "@/lib/hooks/use-manual-sales";
+import {
+  diaComoChave,
+  parseDia,
+  recebidoPorParcela,
+  somaMesesComClamp,
+  statusDaParcela,
+  type StatusDaParcela,
+} from "@/lib/utils/recebimentos-da-venda";
 import type { ManualSale } from "@loyola-x/shared";
 
 interface EventPaymentCalendarProps {
@@ -25,7 +34,11 @@ interface PaymentOccurrence {
   dateKey: string; // YYYY-MM-DD local
   customerName: string;
   product: string | null;
+  /** Valor combinado da parcela. */
   amount: number;
+  /** Quanto já entrou nesta parcela (log de recebimentos). */
+  recebido: number;
+  status: StatusDaParcela;
   installmentNumber: number;
   installmentTotal: number;
   saleId: string;
@@ -33,32 +46,6 @@ interface PaymentOccurrence {
 
 function formatCurrency(v: number): string {
   return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function toDateKey(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-/** Parse local de YYYY-MM-DD (sem UTC shift). */
-function parseDateKey(key: string): Date | null {
-  const m = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return isNaN(d.getTime()) ? null : d;
-}
-
-/**
- * Soma meses preservando o dia do vencimento, com clamp pro último dia do mês
- * quando o mês alvo é mais curto (ex: 31/01 + 1 mês → 28/02).
- */
-function addMonthsClamped(base: Date, months: number): Date {
-  const y = base.getFullYear();
-  const m = base.getMonth() + months;
-  const lastDay = new Date(y, m + 1, 0).getDate();
-  return new Date(y, m, Math.min(base.getDate(), lastDay));
 }
 
 /** Gera as ocorrências mensais de todos os acordos de parcelamento ativos. */
@@ -73,17 +60,21 @@ function buildOccurrences(sales: ManualSale[]): Map<string, PaymentOccurrence[]>
     ) {
       continue;
     }
-    const first = parseDateKey(sale.firstInstallmentDate);
+    const first = parseDia(sale.firstInstallmentDate);
     if (!first) continue;
+    const porParcela = recebidoPorParcela(sale.payments ?? []);
     for (let i = 0; i < sale.installmentCount; i++) {
-      const due = addMonthsClamped(first, i);
-      const key = toDateKey(due);
+      const due = somaMesesComClamp(first, i);
+      const key = diaComoChave(due);
       const arr = byDay.get(key) ?? [];
+      const recebido = porParcela.get(i + 1) ?? 0;
       arr.push({
         dateKey: key,
         customerName: sale.customerName,
         product: sale.product,
         amount: sale.installmentAmount,
+        recebido,
+        status: statusDaParcela(recebido, sale.installmentAmount),
         installmentNumber: i + 1,
         installmentTotal: sale.installmentCount,
         saleId: sale.id,
@@ -116,9 +107,18 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
   const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-based
 
   const [detailDay, setDetailDay] = useState<string | null>(null);
+  // Venda com o log aberto a partir do calendário — é daqui que o
+  // financeiro costuma lançar: vê a parcela do dia e registra o que entrou.
+  const [paymentsSaleId, setPaymentsSaleId] = useState<string | null>(null);
 
   const occurrencesByDay = useMemo(
     () => buildOccurrences(data?.sales ?? []),
+    [data?.sales],
+  );
+
+  // A venda viva (recarregada a cada lançamento) para o diálogo de log.
+  const vendasPorId = useMemo(
+    () => new Map((data?.sales ?? []).map((s) => [s.id, s])),
     [data?.sales],
   );
 
@@ -140,17 +140,21 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
 
   const monthTotal = useMemo(() => {
     let total = 0;
+    let recebido = 0;
     let count = 0;
+    let quitadas = 0;
     for (const [key, occs] of occurrencesByDay) {
-      const d = parseDateKey(key);
+      const d = parseDia(key);
       if (d && d.getFullYear() === viewYear && d.getMonth() === viewMonth) {
         for (const o of occs) {
           total += o.amount;
+          recebido += Math.min(o.recebido, o.amount);
           count += 1;
+          if (o.status === "pago") quitadas += 1;
         }
       }
     }
-    return { total, count };
+    return { total, recebido, falta: Math.max(0, total - recebido), count, quitadas };
   }, [occurrencesByDay, viewYear, viewMonth]);
 
   function shiftMonth(delta: number) {
@@ -174,9 +178,9 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
     );
   }
 
-  const todayKey = toDateKey(today);
+  const todayKey = diaComoChave(today);
   const detailOccurrences = detailDay ? occurrencesByDay.get(detailDay) ?? [] : [];
-  const detailDate = detailDay ? parseDateKey(detailDay) : null;
+  const detailDate = detailDay ? parseDia(detailDay) : null;
 
   return (
     <div className="space-y-4">
@@ -202,6 +206,13 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
           <span className="text-xs text-muted-foreground ml-1.5">
             ({monthTotal.count} parcela{monthTotal.count !== 1 ? "s" : ""})
           </span>
+          {monthTotal.recebido > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Recebido: <strong className="text-emerald-500">{formatCurrency(monthTotal.recebido)}</strong>
+              {" "}· falta {formatCurrency(monthTotal.falta)} ({monthTotal.quitadas} de {monthTotal.count} quitada
+              {monthTotal.quitadas !== 1 ? "s" : ""})
+            </p>
+          )}
         </div>
       </div>
 
@@ -227,11 +238,13 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
         </div>
         <div className="grid grid-cols-7">
           {gridDays.map((day) => {
-            const key = toDateKey(day);
+            const key = diaComoChave(day);
             const inMonth = day.getMonth() === viewMonth;
             const isToday = key === todayKey;
             const occs = occurrencesByDay.get(key) ?? [];
             const dayTotal = occs.reduce((s, o) => s + o.amount, 0);
+            const dayFalta = occs.reduce((s, o) => s + Math.max(0, o.amount - o.recebido), 0);
+            const dayQuitado = dayFalta <= 0.009;
             const visible = occs.slice(0, 3);
             const hidden = occs.length - visible.length;
             return (
@@ -255,9 +268,22 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
                   {visible.map((o, i) => (
                     <div
                       key={`${o.saleId}-${o.installmentNumber}-${i}`}
-                      className="truncate rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] leading-tight text-emerald-600 dark:text-emerald-400"
-                      title={`${o.customerName} · parcela ${o.installmentNumber}/${o.installmentTotal} · ${formatCurrency(o.amount)}`}
+                      className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
+                        o.status === "pago"
+                          ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                          : o.status === "parcial"
+                            ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                            : "bg-muted text-muted-foreground"
+                      }`}
+                      title={
+                        o.status === "pago"
+                          ? `${o.customerName} · parcela ${o.installmentNumber}/${o.installmentTotal} · ${formatCurrency(o.amount)} — recebido`
+                          : o.status === "parcial"
+                            ? `${o.customerName} · parcela ${o.installmentNumber}/${o.installmentTotal} · recebido ${formatCurrency(o.recebido)} de ${formatCurrency(o.amount)}`
+                            : `${o.customerName} · parcela ${o.installmentNumber}/${o.installmentTotal} · ${formatCurrency(o.amount)} — a receber`
+                      }
                     >
+                      {o.status === "pago" && <Check className="mr-0.5 inline h-2.5 w-2.5" />}
                       <span className="font-medium">{o.customerName.split(" ")[0]}</span>{" "}
                       {formatCurrency(o.amount)}
                     </div>
@@ -267,8 +293,13 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
                   )}
                 </div>
                 {occs.length > 0 && (
-                  <div className="absolute bottom-1 right-1.5 text-[10px] font-semibold tabular-nums text-emerald-500">
-                    {formatCurrency(dayTotal)}
+                  <div
+                    className={`absolute bottom-1 right-1.5 text-[10px] font-semibold tabular-nums ${
+                      dayQuitado ? "text-emerald-500" : "text-muted-foreground"
+                    }`}
+                    title={dayQuitado ? "Tudo deste dia já entrou" : `Falta ${formatCurrency(dayFalta)} de ${formatCurrency(dayTotal)}`}
+                  >
+                    {dayQuitado ? formatCurrency(dayTotal) : formatCurrency(dayFalta)}
                   </div>
                 )}
               </button>
@@ -304,15 +335,50 @@ export function EventPaymentCalendar({ projectId, funnelId, stageId }: EventPaym
                     Parcela {o.installmentNumber}/{o.installmentTotal}
                     {o.product ? ` · ${o.product}` : ""}
                   </p>
+                  {o.status === "pago" ? (
+                    <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      <Check className="mr-0.5 inline h-3 w-3" />
+                      recebido
+                    </p>
+                  ) : o.status === "parcial" ? (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                      recebido {formatCurrency(o.recebido)} · falta{" "}
+                      {formatCurrency(o.amount - o.recebido)}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">a receber</p>
+                  )}
                 </div>
-                <span className="shrink-0 text-sm font-semibold tabular-nums text-emerald-500">
-                  {formatCurrency(o.amount)}
-                </span>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span
+                    className={`text-sm font-semibold tabular-nums ${
+                      o.status === "pago" ? "text-emerald-500" : "text-muted-foreground"
+                    }`}
+                  >
+                    {formatCurrency(o.amount)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentsSaleId(o.saleId)}
+                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    <Wallet className="h-3 w-3" />
+                    {o.status === "pago" ? "ver log" : "lançar"}
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </DialogContent>
       </Dialog>
+
+      <SalePaymentsDialog
+        projectId={projectId}
+        funnelId={funnelId}
+        stageId={stageId}
+        sale={paymentsSaleId ? vendasPorId.get(paymentsSaleId) ?? null : null}
+        onClose={() => setPaymentsSaleId(null)}
+      />
     </div>
   );
 }

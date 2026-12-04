@@ -43,6 +43,9 @@ const GUEST_WRITABLE_PROJECT_PATHS: RegExp[] = [
   /\/manual-sales\/[^/]+\/memberkit-enroll$/,
   // Reembolso do sinal (venda de evento): guest vendedor pode lançar/desfazer.
   /\/manual-sales\/[^/]+\/refund$/,
+  // Recebimentos da venda (parcela que entrou): lançar e apagar lançamento.
+  /\/manual-sales\/[^/]+\/payments$/,
+  /\/manual-sales\/[^/]+\/payments\/[^/]+$/,
   // NPS: marcar brinde entregue (operação de evento).
   /\/nps\/[^/]+\/brinde$/,
 ];

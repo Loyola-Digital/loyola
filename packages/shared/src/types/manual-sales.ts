@@ -7,6 +7,28 @@ import type { MemberkitEnrollmentStatus } from "./memberkit.js";
 
 export type InvoiceStatus = "emitida" | "pendente";
 
+/**
+ * Uma entrada de dinheiro de uma venda manual — o log de recebimentos.
+ *
+ * O parcelamento guardado na venda é a combinação (o que se espera receber);
+ * cada `ManualSalePayment` é o que entrou de fato, com o dia em que caiu.
+ */
+export interface ManualSalePayment {
+  id: string;
+  amount: number;
+  /** Dia em que o dinheiro entrou (YYYY-MM-DD) — não o dia do lançamento. */
+  paidAt: string;
+  /** PIX, Cartão, Boleto, Dinheiro… null = não informado. */
+  method: string | null;
+  /** A qual parcela do acordo se refere. null = avulso (reforço, acerto). */
+  installmentNumber: number | null;
+  note: string | null;
+  /** Quem lançou, já pronto pra exibir. */
+  createdByName: string;
+  /** Quando foi lançado no sistema (ISO). */
+  createdAt: string;
+}
+
 export interface ManualSale {
   id: string;
   /**
@@ -62,6 +84,13 @@ export interface ManualSale {
   refundedAt: string | null;
   /** Motivo do reembolso informado ao reembolsar. */
   refundReason: string | null;
+  /**
+   * Recebimentos já lançados nesta venda, do mais antigo pro mais recente.
+   *
+   * Opcional porque só a listagem da etapa traz o log; as rotas que devolvem
+   * uma venda só (POST/PATCH/refund) omitem o campo.
+   */
+  payments?: ManualSalePayment[];
 }
 
 export interface ManualSaleSellerRanking {

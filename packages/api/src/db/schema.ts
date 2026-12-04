@@ -1654,6 +1654,47 @@ export const manualSaleReceipts = pgTable(
   ],
 );
 
+/**
+ * Recebimento de uma venda manual: cada vez que dinheiro entrou de verdade.
+ *
+ * O acordo de parcelamento vive na própria venda (`installment_count`,
+ * `installment_amount`, `first_installment_date`) e é só uma PROJEÇÃO — o que
+ * se espera receber. Esta tabela é o fato: quanto entrou, em que dia, por qual
+ * meio e quem lançou. Uma linha por entrada, nunca sobrescrita, porque o pedido
+ * era justamente o log — corrigir um lançamento errado é apagar e lançar de novo.
+ *
+ * `installment_number` amarra a entrada a uma parcela do acordo, pro calendário
+ * saber que aquela data já foi quitada. É anulável de propósito: entra dinheiro
+ * que não é parcela (reforço, acerto final, pagamento avulso).
+ */
+export const manualSalePayments = pgTable(
+  "manual_sale_payments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    manualSaleId: uuid("manual_sale_id")
+      .notNull()
+      .references(() => manualSales.id, { onDelete: "cascade" }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    /** Dia em que o dinheiro entrou (não o dia do lançamento). */
+    paidAt: date("paid_at").notNull(),
+    /** PIX, Cartão, Boleto, Dinheiro… texto livre curto. */
+    method: varchar("method", { length: 40 }),
+    /** A qual parcela do acordo esta entrada se refere. null = avulso. */
+    installmentNumber: integer("installment_number"),
+    note: text("note"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("idx_manual_sale_payments_sale").on(table.manualSaleId, table.paidAt),
+    check("manual_sale_payments_amount_positive", sql`${table.amount} > 0`),
+  ],
+);
+
 export const funnelSpreadsheetTypeEnum = pgEnum("funnel_spreadsheet_type", [
   "leads",
   "sales",

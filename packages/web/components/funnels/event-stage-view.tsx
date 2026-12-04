@@ -64,6 +64,7 @@ import { CampaignLogButton } from "@/components/funnels/campaign-log-link";
 import { LinksButton } from "@/components/funnels/links-link";
 import { TrackingButton } from "@/components/funnels/tracking-link";
 import { EventPaymentAlertCard } from "@/components/funnels/event-payment-alert-card";
+import { SalePaymentsDialog } from "@/components/funnels/sale-payments-dialog";
 import { OperationalCostsTab } from "@/components/funnels/operational-costs-tab";
 import { SalesPlanTab } from "@/components/funnels/sales-plan-tab";
 import { useUpdateStage } from "@/lib/hooks/use-funnel-stages";
@@ -96,6 +97,7 @@ import { EventSourcesTab } from "@/components/funnels/event-sources-tab";
 import { LeadDetailDialog, RevenueMatchBadge, type RoiLead } from "@/components/funnels/roi-calculator";
 import type { EventLeadStatus, EventMapLead } from "@loyola-x/shared";
 import { ehApoioDoEvento } from "@/lib/utils/apoio-do-evento";
+import { resumoDeRecebimentos } from "@/lib/utils/recebimentos-da-venda";
 import { TentativasDeContato } from "./tentativas-de-contato";
 
 interface EventStageViewProps {
@@ -165,6 +167,10 @@ export function EventStageView({ projectId, funnelId, funnelName, stage }: Event
   const [refundingSale, setRefundingSale] = useState<ManualSale | null>(null);
   const [refundReason, setRefundReason] = useState("");
   const [confirmUnrefundId, setConfirmUnrefundId] = useState<string | null>(null);
+  // Venda com o log de recebimentos aberto (null = fechado). Guarda o ID, e
+  // não o objeto: o log precisa vir do manualMap recarregado depois de cada
+  // lançamento, senão o diálogo mostra a versão de quando foi aberto.
+  const [paymentsSaleId, setPaymentsSaleId] = useState<string | null>(null);
   // saleId em matrícula no momento — pra o spinner/disabled afetar só a linha clicada.
   const enrollingId = enrollMutation.isPending ? (enrollMutation.variables ?? null) : null;
 
@@ -182,15 +188,23 @@ export function EventStageView({ projectId, funnelId, funnelName, stage }: Event
     const totalColetado = active.reduce((acc, s) => acc + (s.valorRecebido ?? 0), 0);
     // Valor devolvido = o que tinha sido coletado (sinal) nas vendas reembolsadas.
     const totalReembolsado = refunded.reduce((acc, s) => acc + (s.valorRecebido ?? 0), 0);
+    // Recebido DEPOIS da venda: as parcelas que entraram, do log de
+    // recebimentos. Fica em card próprio e não somado ao "coletado" porque são
+    // dois momentos diferentes do mesmo dinheiro.
+    const totalEmParcelas = active.reduce((acc, s) => {
+      const ms = s.source === "manual" && s.manualSaleId ? manualMap.get(s.manualSaleId) : undefined;
+      return acc + (ms?.payments ?? []).reduce((soma, p) => soma + p.amount, 0);
+    }, 0);
     return {
       totalSales: active.length,
       totalRevenue,
       totalColetado,
+      totalEmParcelas,
       totalReembolsado,
       refundedCount: refunded.length,
       ticket: active.length > 0 ? totalRevenue / active.length : 0,
     };
-  }, [sales]);
+  }, [sales, manualMap]);
 
   // Cruza cada venda com o Mapa do Evento (por email, fallback telefone) pra
   // mostrar o ingresso (Black/VIP) e abrir a pesquisa respondida direto na
@@ -379,9 +393,18 @@ export function EventStageView({ projectId, funnelId, funnelName, stage }: Event
             </div>
           ) : (
             <>
-              <div className={`grid grid-cols-2 gap-3 ${summary.refundedCount > 0 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+              <div className={`grid grid-cols-2 gap-3 ${
+                (summary.refundedCount > 0 ? 1 : 0) + (summary.totalEmParcelas > 0 ? 1 : 0) === 2
+                  ? "lg:grid-cols-6"
+                  : (summary.refundedCount > 0 ? 1 : 0) + (summary.totalEmParcelas > 0 ? 1 : 0) === 1
+                    ? "lg:grid-cols-5"
+                    : "lg:grid-cols-4"
+              }`}>
                 <StatCard label="Total de vendas" value={String(summary.totalSales)} />
                 <StatCard label="Valor coletado" value={formatCurrency(summary.totalColetado)} highlight tone="green" />
+                {summary.totalEmParcelas > 0 && (
+                  <StatCard label="Recebido depois" value={formatCurrency(summary.totalEmParcelas)} highlight tone="green" />
+                )}
                 <StatCard label="Valor faturado" value={formatCurrency(summary.totalRevenue)} highlight />
                 <StatCard label="Ticket médio" value={formatCurrency(summary.ticket)} />
                 {summary.refundedCount > 0 && (
@@ -428,6 +451,7 @@ export function EventStageView({ projectId, funnelId, funnelName, stage }: Event
                 enrollingId={enrollingId}
                 onRefund={(ms) => { setRefundReason(""); setRefundingSale(ms); }}
                 onUnrefund={(id) => setConfirmUnrefundId(id)}
+                onOpenPayments={(ms) => setPaymentsSaleId(ms.id)}
                 onLaunch={() => { setEditingSale(null); setManualSaleOpen(true); }}
               />
             </>
@@ -501,6 +525,15 @@ export function EventStageView({ projectId, funnelId, funnelName, stage }: Event
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Log de recebimentos da venda: o que entrou, quando e quanto. */}
+      <SalePaymentsDialog
+        projectId={projectId}
+        funnelId={funnelId}
+        stageId={stage.id}
+        sale={paymentsSaleId ? manualMap.get(paymentsSaleId) ?? null : null}
+        onClose={() => setPaymentsSaleId(null)}
+      />
 
       {/* Reembolso do sinal — motivo obrigatório. */}
       <Dialog open={!!refundingSale} onOpenChange={(o) => { if (!o) { setRefundingSale(null); setRefundReason(""); } }}>
@@ -623,10 +656,12 @@ interface SalesTableProps {
   onRefund: (ms: ManualSale) => void;
   /** Desfaz um reembolso lançado por engano. */
   onUnrefund: (id: string) => void;
+  /** Abre o log de recebimentos da venda (parcelas que entraram). */
+  onOpenPayments: (ms: ManualSale) => void;
   onLaunch: () => void;
 }
 
-function SalesTable({ sales, manualMap, days, resolveLead, onOpenSurvey, onEdit, onDelete, onEnroll, enrollingId, onRefund, onUnrefund, onLaunch }: SalesTableProps) {
+function SalesTable({ sales, manualMap, days, resolveLead, onOpenSurvey, onEdit, onDelete, onEnroll, enrollingId, onRefund, onUnrefund, onOpenPayments, onLaunch }: SalesTableProps) {
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 10;
   const totalPages = Math.max(1, Math.ceil(sales.length / PAGE_SIZE));
@@ -646,7 +681,7 @@ function SalesTable({ sales, manualMap, days, resolveLead, onOpenSurvey, onEdit,
 
   return (
     <div className="rounded-lg border border-border/50 overflow-x-auto">
-      <table className="w-full min-w-[960px] text-xs">
+      <table className="w-full min-w-[1080px] text-xs">
         <thead className="bg-muted/10 text-muted-foreground">
           <tr>
             <th className="text-left px-3 py-2 font-medium">Data</th>
@@ -658,6 +693,7 @@ function SalesTable({ sales, manualMap, days, resolveLead, onOpenSurvey, onEdit,
             <th className="text-left px-3 py-2 font-medium">MemberKit</th>
             <th className="text-right px-3 py-2 font-medium">Faturado</th>
             <th className="text-right px-3 py-2 font-medium">Coletado</th>
+            <th className="text-right px-3 py-2 font-medium">Recebido depois</th>
             <th className="text-left px-3 py-2 font-medium">Pesquisa</th>
             <th className="px-3 py-2 w-20" />
           </tr>
@@ -730,6 +766,43 @@ function SalesTable({ sales, manualMap, days, resolveLead, onOpenSurvey, onEdit,
                 </td>
                 <td className={`px-3 py-2 text-right tabular-nums text-muted-foreground ${sale.refundedAt ? "line-through text-muted-foreground/60" : ""}`}>
                   {sale.valorRecebido != null ? formatCurrency(sale.valorRecebido) : "—"}
+                </td>
+                {/* Recebido depois da venda: o log de recebimentos. Só venda
+                    manual tem log — a da planilha não é lançada aqui. */}
+                <td className="px-3 py-2 text-right">
+                  {ms ? (
+                    (() => {
+                      const r = resumoDeRecebimentos(ms);
+                      const quitado = r.parcelasTotal != null && r.parcelasPagas === r.parcelasTotal;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPayments(ms)}
+                          className="inline-flex flex-col items-end gap-0.5 rounded px-1 py-0.5 transition-colors hover:bg-muted/50"
+                          title={
+                            r.parcelasTotal != null
+                              ? `${r.parcelasPagas} de ${r.parcelasTotal} parcelas quitadas — ver e lançar recebimentos`
+                              : "Ver e lançar recebimentos"
+                          }
+                        >
+                          <span className={`tabular-nums font-medium ${r.recebidoEmParcelas > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground/60"}`}>
+                            {r.recebidoEmParcelas > 0 ? formatCurrency(r.recebidoEmParcelas) : "lançar"}
+                          </span>
+                          {r.parcelasTotal != null && (
+                            <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                              quitado
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                                : "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
+                            }`}>
+                              {r.parcelasPagas}/{r.parcelasTotal} parcelas
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })()
+                  ) : (
+                    <span className="text-muted-foreground/40">—</span>
+                  )}
                 </td>
                 <td className="px-3 py-2">
                   {lead ? (

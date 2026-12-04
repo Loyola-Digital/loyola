@@ -8,9 +8,14 @@
  * de chat do ClickUp mencionando os colaboradores configurados.
  */
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { manualSales, stageEventPaymentAlerts, funnelStages } from "../db/schema.js";
+import {
+  manualSales,
+  manualSalePayments,
+  stageEventPaymentAlerts,
+  funnelStages,
+} from "../db/schema.js";
 
 const SP_TIMEZONE = "America/Sao_Paulo";
 
@@ -51,9 +56,61 @@ function addMonthsClamped(year: number, month0: number, day: number, months: num
 export interface DuePayment {
   customerName: string;
   product: string | null;
+  /** Quanto ainda falta entrar nesta parcela (combinado − já recebido). */
   amount: number;
+  /** O que já tinha entrado nesta parcela antes de hoje. 0 = nada. */
+  jaRecebido: number;
   installmentNumber: number;
   installmentTotal: number;
+}
+
+/** O que interessa de uma venda para projetar o vencimento. */
+export interface AcordoDaVenda {
+  customerName: string;
+  product: string | null;
+  installmentCount: number | null;
+  installmentAmount: number | null;
+  firstInstallmentDate: string | null;
+  refundedAt: Date | null;
+  /** Soma já recebida por nº de parcela (chave = installmentNumber). */
+  recebidoPorParcela?: Map<number, number>;
+}
+
+/**
+ * Parcelas que vencem em `dateKey`, descontando o que já entrou.
+ *
+ * Parcela quitada não vira cobrança — era o furo de cobrar dinheiro que já
+ * está na conta. Parcela paga pela metade cobra só o que falta.
+ */
+export function vencimentosDoDia(sales: AcordoDaVenda[], dateKey: string): DuePayment[] {
+  const due: DuePayment[] = [];
+  for (const sale of sales) {
+    if (sale.refundedAt) continue; // reembolsada não cobra
+    if (sale.installmentCount == null || sale.installmentAmount == null || !sale.firstInstallmentDate) {
+      continue;
+    }
+    const m = sale.firstInstallmentDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) continue;
+    const [year, month, day] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+    for (let i = 0; i < sale.installmentCount; i++) {
+      if (addMonthsClamped(year, month, day, i) !== dateKey) continue;
+      const combinado = Number(sale.installmentAmount);
+      const jaRecebido = sale.recebidoPorParcela?.get(i + 1) ?? 0;
+      const restante = combinado - jaRecebido;
+      // Meio centavo de sobra é arredondamento, não dívida.
+      if (restante <= 0.009) break;
+      due.push({
+        customerName: sale.customerName,
+        product: sale.product,
+        amount: restante,
+        jaRecebido,
+        installmentNumber: i + 1,
+        installmentTotal: sale.installmentCount,
+      });
+      break; // um acordo vence no máx. 1 vez por dia
+    }
+  }
+  return due.sort((a, b) => a.customerName.localeCompare(b.customerName, "pt-BR"));
 }
 
 /** Parcelas que vencem em `dateKey` (YYYY-MM-DD) na etapa. */
@@ -66,29 +123,39 @@ export async function getDuePayments(
     .select()
     .from(manualSales)
     .where(and(eq(manualSales.stageId, stageId), isNotNull(manualSales.installmentCount)));
+  if (rows.length === 0) return [];
 
-  const due: DuePayment[] = [];
-  for (const sale of rows) {
-    if (sale.refundedAt) continue; // reembolsada não cobra
-    if (sale.installmentCount == null || sale.installmentAmount == null || !sale.firstInstallmentDate) {
-      continue;
-    }
-    const m = sale.firstInstallmentDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (!m) continue;
-    const [year, month, day] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
-    for (let i = 0; i < sale.installmentCount; i++) {
-      if (addMonthsClamped(year, month, day, i) !== dateKey) continue;
-      due.push({
-        customerName: sale.customerName,
-        product: sale.product,
-        amount: Number(sale.installmentAmount),
-        installmentNumber: i + 1,
-        installmentTotal: sale.installmentCount,
-      });
-      break; // um acordo vence no máx. 1 vez por dia
-    }
+  // O que já entrou nessas vendas, somado por parcela. Recebimento avulso
+  // (installment_number null) não quita parcela nenhuma — fica de fora.
+  const pagos = await db
+    .select({
+      manualSaleId: manualSalePayments.manualSaleId,
+      installmentNumber: manualSalePayments.installmentNumber,
+      amount: manualSalePayments.amount,
+    })
+    .from(manualSalePayments)
+    .where(inArray(manualSalePayments.manualSaleId, rows.map((r) => r.id)));
+
+  const porVenda = new Map<string, Map<number, number>>();
+  for (const p of pagos) {
+    if (p.installmentNumber == null) continue;
+    const mapa = porVenda.get(p.manualSaleId) ?? new Map<number, number>();
+    mapa.set(p.installmentNumber, (mapa.get(p.installmentNumber) ?? 0) + Number(p.amount));
+    porVenda.set(p.manualSaleId, mapa);
   }
-  return due.sort((a, b) => a.customerName.localeCompare(b.customerName, "pt-BR"));
+
+  return vencimentosDoDia(
+    rows.map((r) => ({
+      customerName: r.customerName,
+      product: r.product,
+      installmentCount: r.installmentCount,
+      installmentAmount: r.installmentAmount != null ? Number(r.installmentAmount) : null,
+      firstInstallmentDate: r.firstInstallmentDate,
+      refundedAt: r.refundedAt,
+      recebidoPorParcela: porVenda.get(r.id),
+    })),
+    dateKey,
+  );
 }
 
 function fmtBRL(v: number): string {
@@ -109,8 +176,13 @@ export function buildAlertMessage(
   lines.push("");
   for (const p of payments) {
     const prod = p.product ? ` · ${p.product}` : "";
+    // Parcela paga pela metade: o valor cobrado é o que falta, e a mensagem diz
+    // o que já entrou — senão parece que a cobrança diminuiu sozinha.
+    const valor = p.jaRecebido > 0
+      ? `resta ${fmtBRL(p.amount)} (${fmtBRL(p.jaRecebido)} já recebido)`
+      : fmtBRL(p.amount);
     lines.push(
-      `- **${p.customerName}** — parcela ${p.installmentNumber}/${p.installmentTotal} · ${fmtBRL(p.amount)}${prod}`,
+      `- **${p.customerName}** — parcela ${p.installmentNumber}/${p.installmentTotal} · ${valor}${prod}`,
     );
   }
   lines.push("");

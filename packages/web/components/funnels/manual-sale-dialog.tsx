@@ -27,6 +27,7 @@ import {
   useAnexarComprovante,
 } from "@/lib/hooks/use-manual-sales";
 import { useEventProducts, useEventClosers, useEventLeads } from "@/lib/hooks/use-event-config";
+import { formatBrCurrencyFromNumber, parseBrCurrency } from "@/lib/utils/moeda-br";
 import type { InvoiceStatus, ManualSale } from "@loyola-x/shared";
 
 /**
@@ -127,10 +128,6 @@ interface ManualSaleDialogProps {
   } | null;
 }
 
-function formatBrCurrencyFromNumber(value: number): string {
-  return value.toFixed(2).replace(".", ",");
-}
-
 function saleDateToInput(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "";
@@ -146,18 +143,6 @@ function todayIso(): string {
   const mm = String(now.getMonth() + 1).padStart(2, "0");
   const dd = String(now.getDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
-}
-
-function parseBrCurrency(input: string): number | null {
-  const cleaned = input.replace(/[^\d.,-]/g, "").trim();
-  if (!cleaned) return null;
-  const hasComma = cleaned.includes(",");
-  const normalized = hasComma
-    ? cleaned.replace(/\./g, "").replace(",", ".")
-    : cleaned;
-  const v = parseFloat(normalized);
-  if (!isFinite(v) || v <= 0) return null;
-  return v;
 }
 
 /** Celebra a venda lançada com uma chuva de confetes. Nunca quebra o fluxo. */

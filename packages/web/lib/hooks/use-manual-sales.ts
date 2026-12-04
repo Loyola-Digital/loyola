@@ -6,6 +6,7 @@ import { useAuth } from "@clerk/nextjs";
 import type {
   CreateManualSaleInput,
   ManualSale,
+  ManualSalePayment,
   ManualSalesResponse,
 } from "@loyola-x/shared";
 
@@ -178,6 +179,49 @@ export function useUnrefundManualSale(
     onSuccess: () => {
       invalidateSalesQueries(queryClient, projectId, funnelId, stageId);
     },
+  });
+}
+
+/**
+ * Lança um recebimento na venda (o dinheiro entrou).
+ *
+ * Invalida as mesmas queries da venda: o log vem dentro da listagem, então é a
+ * listagem que precisa voltar do servidor pra a tela mostrar a entrada nova.
+ */
+export function useAddSalePayment(projectId: string, funnelId: string, stageId: string) {
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      saleId,
+      ...body
+    }: {
+      saleId: string;
+      amount: number;
+      paidAt: string;
+      method?: string;
+      installmentNumber?: number | null;
+      note?: string;
+    }) =>
+      apiClient<ManualSalePayment>(
+        `/api/projects/${projectId}/funnels/${funnelId}/stages/${stageId}/manual-sales/${saleId}/payments`,
+        { method: "POST", body: JSON.stringify(body) },
+      ),
+    onSuccess: () => invalidateSalesQueries(queryClient, projectId, funnelId, stageId),
+  });
+}
+
+/** Apaga um recebimento lançado por engano (não existe editar). */
+export function useDeleteSalePayment(projectId: string, funnelId: string, stageId: string) {
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ saleId, paymentId }: { saleId: string; paymentId: string }) =>
+      apiClient<{ success: boolean }>(
+        `/api/projects/${projectId}/funnels/${funnelId}/stages/${stageId}/manual-sales/${saleId}/payments/${paymentId}`,
+        { method: "DELETE" },
+      ),
+    onSuccess: () => invalidateSalesQueries(queryClient, projectId, funnelId, stageId),
   });
 }
 

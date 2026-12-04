@@ -494,6 +494,7 @@ export type {
 
 export type {
   ManualSale,
+  ManualSalePayment,
   ManualSaleSellerRanking,
   ManualSalesSummary,
   ManualSalesResponse,
