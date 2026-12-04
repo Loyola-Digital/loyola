@@ -142,6 +142,19 @@ describe("(c) visitantesDaLp — dias e período, do Plausible", () => {
     }
   });
 
+  it("payload REAL da T0 (dg-pg06, 01–04/12/2026, v2, fuso -03:00): dias somam 4343, o período é 4318", async () => {
+    // Gravado da instância do time em 04/12/2026 (só agregados; a etapa ainda
+    // sem filtro, então é o site inteiro). A soma dos dias passa o período em
+    // 25 visitantes — quem voltou em outro dia —, o caso do AC9(a) com dado real.
+    const SERIE = {"results":[{"metrics":[915],"dimensions":["2026-12-01"]},{"metrics":[1326],"dimensions":["2026-12-02"]},{"metrics":[709],"dimensions":["2026-12-03"]},{"metrics":[1393],"dimensions":["2026-12-04"]}],"meta":{},"query":{"site_id":"lps.danilogato.com.br","metrics":["visitors"],"date_range":["2026-12-01T00:00:00-03:00","2026-12-04T23:59:59-03:00"],"filters":[],"dimensions":["time:day"],"order_by":[["time:day","asc"],["visitors","desc"]],"include":{},"pagination":{"offset":0,"limit":10000}}};
+    const PERIODO = {"results":[{"metrics":[4318],"dimensions":[]}],"meta":{},"query":{"site_id":"lps.danilogato.com.br","metrics":["visitors"],"date_range":["2026-12-01T00:00:00-03:00","2026-12-04T23:59:59-03:00"],"filters":[],"dimensions":[],"order_by":[["visitors","desc"]],"include":{},"pagination":{"offset":0,"limit":10000}}};
+    plausibleFalso((c) => ({ status: 200, body: ((c.body?.dimensions as string[]) ?? []).length ? SERIE : PERIODO }));
+    const r = await visitantesDaLp(CREDS, "lps.danilogato.com.br", "2026-12-01", "2026-12-04", "dg-pg06-captura");
+    expect([...r.porDia]).toEqual([["2026-12-01", 915], ["2026-12-02", 1326], ["2026-12-03", 709], ["2026-12-04", 1393]]);
+    expect(r.periodo).toBe(4318);
+    expect([...r.porDia.values()].reduce((a, b) => a + b, 0)).toBe(4343);
+  });
+
   it("v2 sem linha de período (sem tráfego) → período 0, sem inventar", async () => {
     plausibleFalso((c) =>
       ((c.body?.dimensions as string[]) ?? []).length ? { status: 200, body: { results: [] } } : { status: 200, body: { results: [] } },
