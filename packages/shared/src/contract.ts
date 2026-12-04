@@ -789,4 +789,13 @@
 // mostra "—" com o aviso de versão (`api_atras`). A Story 18.105 levou a v67
 // no merge (#1110), então esta é a próxima livre.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 68;
+//
+// v69 (Story 18.106 — Faixa C na Dados diários; sem migration): `GET …/stages/
+// :stageId/lead-scoring/faixas-por-dia` passa a contar a faixa C (antes
+// descartada) e ganha dois campos aditivos: `c` em cada item de `porDia` (dias
+// só com C agora entram) e `colunas: ["ab", "c", "d"]` no topo de TODA resposta.
+// A web decide pela presença de "c" em `colunas`, nunca pela de `c` nos itens:
+// com `porDia: []` a API antiga e a nova sem nenhum C chegariam iguais. Com a
+// API antiga (v67/v68, sem `colunas`) a Faixa C mostra "—" com o aviso de API
+// atrás; A+B e D seguem com o número. Só contagens. `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 69;

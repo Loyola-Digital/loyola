@@ -1,0 +1,135 @@
+schema: 1
+story: "18.106"
+story_title: "Dados diários com a coluna Faixa C e rótulos Faixa A+B / C / D"
+gate: PASS
+previous_gate: CONCERNS  # iteração 1 (TEST-001, TEST-002)
+status_reason: >-
+  Código correto em todos os ACs: a faixa C entra na conta, `colunas` sai em
+  toda resposta (inclusive `configurado: false` e `motivo`), a web decide só
+  pelo campo do topo (reversão provada com `porDia: []`), a tabela desenha as
+  três colunas por construção e o contrato sobe para 69 com histórico. A sonda
+  do QA confirmou o AC6 na rota com respostas C (A+B + C + D = Ingressos únicos
+  quando todo comprador responde). Duas lacunas de teste, baixas e de conserto
+  de minutos: o invariante do AC7(b) nas fixtures da 18.105 segue com `ab + d`
+  e só A/D; e "primeira resposta vence" com C só cobre a ordem C→A (mutante
+  "C posterior sobrescreve" sobrevive).
+reviewer: "Quinn (@qa)"
+updated: "2026-12-04"
+branch: feat/18.106-faixa-c
+commits: ["8f73fa5c"]
+iteration: 2
+coderabbit_status: SKIPPED  # CLI só WSL/Windows; ambiente macOS (prática desde 18.54)
+
+top_issues:
+  - id: TEST-001
+    severity: low
+    category: tests
+    refs: ["AC7(b)", "AC6"]
+    finding: >-
+      AC7(b) pede o invariante "nas fixtures da 18.103/18.105". O teste da rota
+      que compara com os Ingressos únicos reais (`faixas-compradores-18105`,
+      "(a)/(j) invariante") segue somando `linha.ab + linha.d` com respostas só
+      A/D; o invariante novo do dev (`faixas-c-18106` (b)) é sintético e compara
+      com a lista de leads, não com pago + org + semTrack.
+    evidence:
+      - "packages/api/src/__tests__/faixas-compradores-18105.test.ts:401 (fixture `i % 2 ? \"D\" : \"A\"`)"
+      - "packages/api/src/__tests__/faixas-compradores-18105.test.ts:410 (`linha.ab + linha.d`)"
+    probe: >-
+      Sonda do QA (arquivo temporário, removido): fixture `[\"A\",\"C\",\"D\"][i % 3]`
+      e soma `ab + c + d` → PASS (igualdade em todos os dias); com o mutante
+      `C → null` a mesma sonda cai (2026-05-05: expected 0 to be 1).
+    recommendation: >-
+      Levar a sonda para o teste da 18.105: fixture com A, C e D e a soma das
+      três colunas. Vira a reversão do AC7(a) também no nível da rota.
+  - id: TEST-002
+    severity: low
+    category: tests
+    refs: ["AC1"]
+    finding: >-
+      "A primeira resposta vence" com a faixa C só é testada na ordem C→A. O
+      mutante "resposta C posterior sobrescreve a primeira" sobrevive a todos
+      os 49 testes de faixas da API.
+    recommendation: >-
+      Teste A→C (e D→C): conta como A (D), `c` 0.
+
+coverage:
+  AC1: PASS        # C → c; P-2 fora; primeira resposta vence (só C→A coberto — TEST-002)
+  AC2: PASS        # dia só com C em porDia (faixas-c-18106 (a))
+  AC3: PASS        # colunas na base; web por colunas; motivo do AC3; contrato 69
+  AC4: PASS        # célula, 0 só com conta, "—" nos estados sem conta, Total
+  AC5: PASS        # tooltips com o nome da coluna; C Paga/Gratuita; semLead
+  AC6: PASS        # código atende (sonda do QA na rota); teste do repo é TEST-001
+  AC7: CONCERNS    # (a)(c)(d)(e) OK; (b) sintético, não nas fixtures da 18.105
+  AC7_e_extra: ACCEPTED  # 4ª mudança de propósito (contagem da 18.93: 24/19 → 25/20), registrada pelo dev
+
+quality_checks:
+  code_review: PASS
+  unit_tests: CONCERNS     # TEST-001, TEST-002
+  acceptance_criteria: PASS
+  no_regressions: PASS     # API 10 pré-existentes + 3 intermitentes (passam isolados); web 1 timeout do Lyrio sob carga
+  performance: PASS        # sem chamadas novas; rota sem cache
+  security: PASS           # só contagens; mesmo controle de acesso
+  documentation: PASS
+  api_contract: PASS       # check 8: campos novos `c` e `colunas` ⇒ 69 com histórico
+
+anti_hallucination:
+  - claim: "colunas sai também em configurado:false e nas respostas com motivo"
+    verified: "lead-scoring.ts: `colunas` na `base`; mutante QM1 (tirar da base) → 2 testes caem"
+  - claim: "nenhum outro consumidor da resposta"
+    verified: "grep: só faixas-por-dia.ts, use-faixas-por-dia.ts, tabela e launch-dashboard; use-visitas-da-lp usa só a janela; stage-sales-data/plausible só em comentário"
+  - claim: "API em produção (v67/v68) tem `fonte` e não `colunas` → Paga mostra A+B e D e C '—'"
+    verified: "estadoNaEtapa mantém ok com fonte compradores; contaC=false → celulaDeFaixa(c)=null"
+  - claim: "Evento fora"
+    verified: "deveMostrarColunasDeFaixa só paid/free; shared tem event_capture e event"
+
+mutations:
+  - { mutant: "API: C → null (dev)", result: KILLED }
+  - { mutant: "web: contaC pelos itens (dev)", result: KILLED }
+  - { mutant: "QM1 API: colunas fora da base", result: KILLED }
+  - { mutant: "QM2 API: resposta C posterior sobrescreve", result: SURVIVED }   # TEST-002
+  - { mutant: "QM3 web: tooltip sem o ramo da API sem C", result: KILLED }
+
+technical_gates:
+  typecheck_api: PASS
+  typecheck_shared: PASS
+  typecheck_web: PASS
+  lint: PASS   # 1 aviso pré-existente fora do delta (lp-campaigns.ts:57)
+  tests_story: "API 49/49 · web 48/48"
+  tests_web: "196 arquivos / 2903 PASS + 1 timeout intermitente (Lyrio)"
+  tests_api: "5676 PASS / 13 FAIL (10 pré-existentes + 3 intermitentes)"
+
+meta_api_impact:
+  adds_meta_calls: NO
+
+blast_radius:
+  - "Dados diários da Captação Paga e Gratuita (colunas por faixa)"
+  - "Resposta de …/lead-scoring/faixas-por-dia (aditiva)"
+
+open:
+  - "TEST-001 e TEST-002 (low): recomendados antes do push, não bloqueiam"
+  - "T4 no dg-pg06 depois do deploy do contrato 69"
+
+recommended_action: >-
+  CONCERNS → Done. Recomendado ao @dev (minutos, opcional antes do push):
+  TEST-001 e TEST-002. Depois, @devops: push da feat/18.106-faixa-c (leva o
+  fechamento da 18.108, 86741462). T4 depois do deploy.
+
+recheck_2026-12-04_testes:
+  verdict: PASS
+  fixed:
+    TEST-001: >-
+      `faixas-compradores-18105` "(a)/(j) invariante": fixture A/C/D e soma
+      `ab + c + d` = pago + org + semTrack em todo dia. Reversão `C → null` → cai.
+    TEST-002: >-
+      `faixas-c-18106`: A→C conta como A e D→C como D (`c: 0`). Mutante QM2
+      ("C posterior sobrescreve") agora morto.
+  mutations:
+    - { mutant: "QM2 C posterior sobrescreve", result: KILLED }
+    - { mutant: "C → null (invariante da rota)", result: KILLED }
+  checks:
+    tests_story_api: "50/50"
+    typecheck_api: PASS
+  coverage_after:
+    AC7: PASS
+  open:
+    - "T4 no dg-pg06 depois do deploy do contrato 69"

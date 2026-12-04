@@ -24,7 +24,8 @@ const lead = (email: string, dia: string | null, telefone = ""): LeadDaEtapa => 
 const resposta = (email: string, faixa: string | null, telefone = ""): RespostaComFaixa => ({ email, telefone, faixa });
 
 describe("Story 18.103 — contarFaixasPorDia", () => {
-  it("(a) A por e-mail, B só por telefone, C fora, D em `d` — no dia do LEAD", () => {
+  // Story 18.106 (AC7 e): este teste travava a C como descartada; agora ela conta em `c`.
+  it("(a) A por e-mail, B só por telefone, C em `c`, D em `d` — no dia do LEAD", () => {
     const leads = [
       lead("ana@x.com", "2026-11-10"),
       lead("", "2026-11-11", "(11) 98765-4321"),
@@ -39,9 +40,9 @@ describe("Story 18.103 — contarFaixasPorDia", () => {
     ];
     const r = contarFaixasPorDia(respostas, leads, JANELA);
     expect(r.porDia).toEqual([
-      { dia: "2026-11-10", ab: 1, d: 0 },
-      { dia: "2026-11-11", ab: 1, d: 0 },
-      { dia: "2026-11-12", ab: 0, d: 1 },
+      { dia: "2026-11-10", ab: 1, c: 1, d: 0 }, // caio@x.com (C),
+      { dia: "2026-11-11", ab: 1, c: 0, d: 0 },
+      { dia: "2026-11-12", ab: 0, c: 0, d: 1 },
     ]);
     expect(r).toMatchObject({ respostas: 4, casadas: 4, semLead: 0 });
   });
@@ -52,7 +53,7 @@ describe("Story 18.103 — contarFaixasPorDia", () => {
       [lead("ana@x.com", "2026-11-10")],
       JANELA,
     );
-    expect(r.porDia).toEqual([{ dia: "2026-11-10", ab: 1, d: 0 }]);
+    expect(r.porDia).toEqual([{ dia: "2026-11-10", ab: 1, c: 0, d: 0 }]);
   });
 
   it("(c) lead em dois dias conta no primeiro registro da planilha", () => {
@@ -61,7 +62,7 @@ describe("Story 18.103 — contarFaixasPorDia", () => {
       [lead("ana@x.com", "2026-11-05"), lead("ana@x.com", "2026-11-20")],
       JANELA,
     );
-    expect(r.porDia).toEqual([{ dia: "2026-11-05", ab: 1, d: 0 }]);
+    expect(r.porDia).toEqual([{ dia: "2026-11-05", ab: 1, c: 0, d: 0 }]);
   });
 
   it("(j) resposta sem lead vai para `semLead`, não para dia nenhum (P-1)", () => {
@@ -150,8 +151,8 @@ describe("Story 18.103 — os montadores", () => {
 
     const recalculada = pela(null);
     expect(recalculada.porDia).toEqual([
-      { dia: "2026-11-10", ab: 2, d: 0 },
-      { dia: "2026-11-11", ab: 0, d: 1 },
+      { dia: "2026-11-10", ab: 2, c: 0, d: 0 },
+      { dia: "2026-11-11", ab: 0, c: 0, d: 1 },
     ]);
     expect(pela("faixa")).toEqual(recalculada);
   });
@@ -230,6 +231,7 @@ describe("Story 18.103 — rota faixas-por-dia", () => {
     expect(res.json()).toEqual({
       desde: "2026-11-01",
       ate: "2026-11-30",
+      colunas: ["ab", "c", "d"], // Story 18.106 (AC3)
       configurado: false,
       porDia: [],
       respostas: 0,
@@ -289,12 +291,13 @@ describe("Story 18.103 — rota faixas-por-dia", () => {
     expect(corpo).toEqual({
       desde: "2026-11-01",
       ate: "2026-11-30",
+      colunas: ["ab", "c", "d"], // Story 18.106 (AC3)
       configurado: true,
       // Story 18.105 (AC8): campo aditivo — de onde veio a lista. Nenhum número muda.
       fonte: "leads",
       porDia: [
-        { dia: "2026-11-10", ab: 2, d: 0 },
-        { dia: "2026-11-12", ab: 0, d: 1 },
+        { dia: "2026-11-10", ab: 2, c: 0, d: 0 },
+        { dia: "2026-11-12", ab: 0, c: 0, d: 1 },
       ],
       respostas: 4,
       casadas: 3,
@@ -336,7 +339,7 @@ describe("Story 18.103 — rota faixas-por-dia", () => {
       [{ campaigns: [{ id: "111", name: "camp" }] }],
     ];
     const corpo = (await app.inject({ method: "GET", url: URL })).json();
-    expect(corpo.porDia).toEqual([{ dia: "2026-11-10", ab: 1, d: 0 }]);
+    expect(corpo.porDia).toEqual([{ dia: "2026-11-10", ab: 1, c: 0, d: 0 }]);
     expect(corpo).toMatchObject({ casadas: 1, semLead: 1 });
   });
 

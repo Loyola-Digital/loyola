@@ -36,6 +36,8 @@ import { ArrowDown, ArrowUp, Send, StickyNote, Users } from "lucide-react";
 import { EventosDoDia, diasParaCobrir, useEventosDoDia } from "./eventos-do-dia";
 import { fmtInt as fmtIntCompartilhado } from "@/lib/utils/format-number";
 import {
+  COLUNAS_DE_FAIXA,
+  ROTULO_DA_FAIXA,
   celulaDeFaixa,
   totalDeFaixa,
   tooltipDaColuna,
@@ -331,9 +333,10 @@ export function CrossedFunnelDailyTable({
 }: CrossedFunnelDailyTableProps) {
   // Story 18.31: Condicionais por etapa (paid = Captação Paga, free = Captação Gratuita)
   const isPaidCapture = ehCaptacaoPaga(stageType);
-  // Story 18.105 (AC5/AC6): só o tooltip das colunas por faixa muda na Paga; os
-  // rótulos seguem "Leads A+B" / "Leads D" (P-4). `paid` literal: a Captação de
-  // Evento não tem estas colunas (AC1 da 18.103).
+  // Story 18.105 (AC5/AC6): só o tooltip das colunas por faixa muda na Paga.
+  // Story 18.106 (P-1): três colunas, "Faixa A+B" / "Faixa C" / "Faixa D", nas
+  // duas etapas. `paid` literal: a Captação de Evento não tem estas colunas (AC1
+  // da 18.103).
   const faixasDaPaga = stageType === "paid";
   // Story 18.51b: sabe se há planilha de vendas conectada (undefined = sem
   // planilha → AC-BUG.1: exibe "—" em vez de leads sob rótulo "Ingressos").
@@ -676,22 +679,16 @@ export function CrossedFunnelDailyTable({
                     {labels.ingressoTotal}
                   </TableHead>
                 )}
-                {faixas && (
-                  <>
+                {faixas &&
+                  COLUNAS_DE_FAIXA.map((coluna) => (
                     <TableHead
-                      className="text-right min-w-[100px] cursor-help"
-                      title={tooltipDaColuna(faixas, "ab", faixasDaPaga)}
-                    >
-                      Leads A+B
-                    </TableHead>
-                    <TableHead
+                      key={coluna}
                       className="text-right min-w-[90px] cursor-help"
-                      title={tooltipDaColuna(faixas, "d", faixasDaPaga)}
+                      title={tooltipDaColuna(faixas, coluna, faixasDaPaga)}
                     >
-                      Leads D
+                      {ROTULO_DA_FAIXA[coluna]}
                     </TableHead>
-                  </>
-                )}
+                  ))}
                 <TableHead
                   className="text-right min-w-[110px] cursor-help"
                   title={TT.cplPg}
@@ -884,16 +881,12 @@ export function CrossedFunnelDailyTable({
                         {hasSalesData ? fmtInt(totalDia(r.date)) : "—"}
                       </TableCell>
                     )}
-                    {faixas && (
-                      <>
-                        <TableCell className="text-right">
-                          {fmtFaixa(celulaDeFaixa(faixas, r.date, "ab"))}
+                    {faixas &&
+                      COLUNAS_DE_FAIXA.map((coluna) => (
+                        <TableCell key={coluna} className="text-right">
+                          {fmtFaixa(celulaDeFaixa(faixas, r.date, coluna))}
                         </TableCell>
-                        <TableCell className="text-right">
-                          {fmtFaixa(celulaDeFaixa(faixas, r.date, "d"))}
-                        </TableCell>
-                      </>
-                    )}
+                      ))}
                     <TableCell className="text-right">
                       {fmtCurrency(r.cplPg)}
                     </TableCell>
@@ -986,16 +979,12 @@ export function CrossedFunnelDailyTable({
                     {hasSalesData ? fmtInt(totTotais) : "—"}
                   </TableCell>
                 )}
-                {faixas && (
-                  <>
-                    <TableCell className="text-right">
-                      {fmtFaixa(totalDeFaixa(faixas, rows.map((r) => r.date), "ab"))}
+                {faixas &&
+                  COLUNAS_DE_FAIXA.map((coluna) => (
+                    <TableCell key={coluna} className="text-right">
+                      {fmtFaixa(totalDeFaixa(faixas, rows.map((r) => r.date), coluna))}
                     </TableCell>
-                    <TableCell className="text-right">
-                      {fmtFaixa(totalDeFaixa(faixas, rows.map((r) => r.date), "d"))}
-                    </TableCell>
-                  </>
-                )}
+                  ))}
                 <TableCell className="text-right">
                   {fmtCurrency(totals.cplPg)}
                 </TableCell>

@@ -392,21 +392,23 @@ describe("Story 18.105 — compradoresUnicosDaEtapa é a conta de Ingressos úni
     expect(b).toEqual([{ email: "b@x.com", dia: "2026-05-05", origem: "pago" }]);
   });
 
-  it("(a)/(j) invariante: em todo dia, Leads A+B + Leads D ≤ pago + org + semTrack — com igualdade quando todo comprador responde", async () => {
-    // Todo comprador com e-mail responde A ou D: o máximo possível por dia.
+  it("(a)/(j) invariante: em todo dia, Faixa A+B + Faixa C + Faixa D ≤ pago + org + semTrack — com igualdade quando todo comprador responde", async () => {
+    // Todo comprador com e-mail responde A, C ou D: o máximo possível por dia.
+    // Story 18.106 (AC7 b, TEST-001 do QA): a faixa C entra na fixture e na soma;
+    // reversão `C → null` → o dia do comprador C fica 1 abaixo dos únicos.
     // Reversão (j): deixar a venda manual na lista → `e@x.com` conta em 06/05,
     // dia em que "Ingressos únicos" (sem o manual) é 0.
     SHEETS.set("pesq", {
       headers: ["E-mail", "WhatsApp", "faixa"],
-      rows: ["a", "b", "c", "d", "e", "g", "x"].map((n, i) => [`${n}@x.com`, "", i % 2 ? "D" : "A"]),
+      rows: ["a", "b", "c", "d", "e", "g", "x"].map((n, i) => [`${n}@x.com`, "", ["A", "C", "D"][i % 3]]),
     });
     const corpo = (await faixas()).json();
     const unicos = (await salesData(30)).ingressosUnicosByDay as Record<string, { pago: number; org: number; semTrack: number }>;
     const dias = new Set([...Object.keys(unicos), ...corpo.porDia.map((p: { dia: string }) => p.dia)]);
     for (const dia of dias) {
-      const linha = corpo.porDia.find((p: { dia: string }) => p.dia === dia) ?? { ab: 0, d: 0 };
+      const linha = corpo.porDia.find((p: { dia: string }) => p.dia === dia) ?? { ab: 0, c: 0, d: 0 };
       const u = unicos[dia] ?? { pago: 0, org: 0, semTrack: 0 };
-      expect(linha.ab + linha.d, dia).toBe(u.pago + u.org + u.semTrack);
+      expect(linha.ab + linha.c + linha.d, dia).toBe(u.pago + u.org + u.semTrack);
     }
   });
 });
@@ -423,13 +425,14 @@ describe("Story 18.105 — rota faixas-por-dia na Captação Paga e a lista vazi
     expect(res.json()).toEqual({
       desde: "2026-04-11",
       ate: "2026-05-10",
+      colunas: ["ab", "c", "d"], // Story 18.106 (AC3)
       configurado: true,
       fonte: "compradores",
       porDia: [
-        { dia: "2026-05-01", ab: 1, d: 0 }, // a (A)
-        { dia: "2026-05-02", ab: 0, d: 1 }, // c (D)
-        { dia: "2026-05-04", ab: 1, d: 0 }, // d (A)
-        { dia: "2026-05-05", ab: 1, d: 0 }, // b (B), no dia da recompra
+        { dia: "2026-05-01", ab: 1, c: 0, d: 0 }, // a (A)
+        { dia: "2026-05-02", ab: 0, c: 0, d: 1 }, // c (D)
+        { dia: "2026-05-04", ab: 1, c: 0, d: 0 }, // d (A)
+        { dia: "2026-05-05", ab: 1, c: 0, d: 0 }, // b (B), no dia da recompra
       ],
       respostas: 9,
       casadas: 4,
@@ -461,7 +464,7 @@ describe("Story 18.105 — rota faixas-por-dia na Captação Paga e a lista vazi
     expect(res.json()).toMatchObject({
       configurado: true,
       fonte: "leads",
-      porDia: [{ dia: "2026-05-05", ab: 1, d: 0 }],
+      porDia: [{ dia: "2026-05-05", ab: 1, c: 0, d: 0 }],
       casadas: 1,
     });
     expect(lidas).not.toContain("vendas-1");
@@ -616,11 +619,12 @@ describe("Story 18.105 — rota faixas-por-dia com e-mail e telefone em duas col
     expect(res.json()).toEqual({
       desde: "2026-04-11",
       ate: "2026-05-10",
+      colunas: ["ab", "c", "d"], // Story 18.106 (AC3)
       configurado: true,
       fonte: "compradores",
       porDia: [
-        { dia: "2026-05-01", ab: 1, d: 0 }, // a (A), pelo e-mail da pergunta do formulário
-        { dia: "2026-05-04", ab: 0, d: 1 }, // d (D), pela mapeada — c (02/05) não entra
+        { dia: "2026-05-01", ab: 1, c: 0, d: 0 }, // a (A), pelo e-mail da pergunta do formulário
+        { dia: "2026-05-04", ab: 0, c: 0, d: 1 }, // d (D), pela mapeada — c (02/05) não entra
       ],
       // A linha só com telefone tem identificador, mas a fonte de vendas não tem telefone.
       respostas: 3,
@@ -643,7 +647,7 @@ describe("Story 18.105 — rota faixas-por-dia com e-mail e telefone em duas col
     expect(res.json()).toMatchObject({
       configurado: true,
       fonte: "leads",
-      porDia: [{ dia: "2026-05-05", ab: 1, d: 0 }],
+      porDia: [{ dia: "2026-05-05", ab: 1, c: 0, d: 0 }],
       respostas: 3,
       casadas: 1,
       semLead: 2,

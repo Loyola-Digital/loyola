@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { COLUNAS_DE_FAIXA } from "@/lib/utils/faixas-por-dia";
 import { describe, it, expect } from "vitest";
 
 // Story 18.93 — na variante não-Paga (toda etapa fora de `ehCaptacaoPaga`) a
@@ -78,11 +79,19 @@ describe("Story 18.93 — Dados diários da Gratuita sem Faturamento (AC1, AC5)"
     // (opcional). Sem elas, as contagens da 18.93 seguem; com elas, +2 nas duas.
     const semFaixas = (s: string) =>
       blocosSoDaPaga(s, /\{faixas\s*&&/g).reduce((resto, bloco) => resto.replace(bloco, ""), s);
+    // Story 18.106: as faixas saem de `COLUNAS_DE_FAIXA.map` — UMA célula escrita
+    // vira uma por coluna (A+B, C, D). Para contar como na tela, o bloco é
+    // repetido `COLUNAS_DE_FAIXA.length` vezes; antes eram duas células à mão (+2).
+    const comFaixasNaTela = (s: string) =>
+      blocosSoDaPaga(s, /\{faixas\s*&&/g).reduce((resto, bloco) => {
+        expect(bloco).toMatch(/COLUNAS_DE_FAIXA\.map\(/);
+        return resto.replace(bloco, bloco.repeat(COLUNAS_DE_FAIXA.length));
+      }, s);
     const CAB = /<TableHead[\s>]/g;
     const CEL = /<TableCell[\s>]|<CelulaConsolidada\b/g;
     for (const [variante, filtro, esperado] of [
       ["sem as colunas de faixa", semFaixas, { paga: 22, gratuita: 17 }],
-      ["com as colunas de faixa (18.103)", (s: string) => s, { paga: 24, gratuita: 19 }],
+      ["com as colunas de faixa (18.103 + Faixa C da 18.106)", comFaixasNaTela, { paga: 25, gratuita: 20 }],
     ] as const) {
       const cabecalho = colunas(filtro(secao("<TableHeader>", "</TableHeader>")), CAB);
       const dia = colunas(filtro(secao("<TableBody>", "</TableBody>")), CEL);

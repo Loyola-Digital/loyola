@@ -140,11 +140,12 @@ describe("Story 18.103 — o fio", () => {
 
   it("a tabela desenha cabeçalho, células do dia e total pelas funções deste módulo", () => {
     const fonte = ler("components/funnels/crossed-funnel-daily-table.tsx");
-    expect(fonte).toMatch(/Leads A\+B/);
-    expect(fonte).toMatch(/Leads D/);
-    expect(fonte).toMatch(/celulaDeFaixa\(faixas, r\.date, "ab"\)/);
-    expect(fonte).toMatch(/celulaDeFaixa\(faixas, r\.date, "d"\)/);
-    expect(fonte).toMatch(/totalDeFaixa\(faixas, rows\.map\(\(r\) => r\.date\), "ab"\)/);
-    expect(fonte).toMatch(/totalDeFaixa\(faixas, rows\.map\(\(r\) => r\.date\), "d"\)/);
+    // Story 18.106: as três colunas saem de COLUNAS_DE_FAIXA (ab, c, d), com o
+    // rótulo "Faixa …" (P-1) — antes eram duas escritas à mão, "Leads A+B"/"Leads D".
+    expect(fonte).toMatch(/\{ROTULO_DA_FAIXA\[coluna\]\}/);
+    expect(fonte).toMatch(/celulaDeFaixa\(faixas, r\.date, coluna\)/);
+    expect(fonte).toMatch(/totalDeFaixa\(faixas, rows\.map\(\(r\) => r\.date\), coluna\)/);
+    expect(fonte.match(/COLUNAS_DE_FAIXA\.map\(\(coluna\) =>/g)).toHaveLength(3); // cabeçalho, linha, Total
+    expect(fonte).not.toMatch(/Leads A\+B\s*</);
   });
 });

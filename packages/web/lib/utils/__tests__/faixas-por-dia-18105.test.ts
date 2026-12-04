@@ -108,11 +108,12 @@ describe("Story 18.105 — (h) rótulos e tooltips (AC5, AC6, P-4)", () => {
   const ok = (stageType: string) => estado(resposta({ fonte: stageType === "paid" ? "compradores" : "leads" }), stageType);
 
   it("os textos da Paga são os do AC5", () => {
+    // Story 18.106 (AC5): o texto abre pelo nome da coluna; o resto é o da 18.105.
     expect(TOOLTIP_AB_PAGA).toBe(
-      "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa A ou B. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).",
+      "Faixa A+B: leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa A ou B. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).",
     );
     expect(TOOLTIP_D_PAGA).toBe(
-      "Leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa D. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).",
+      "Faixa D: leads do dia cuja resposta na pesquisa do Lead Scoring caiu na faixa D. Na Captação Paga, o lead é o comprador do ingresso, contado no dia do ingresso único (o mesmo da coluna Ingressos únicos).",
     );
   });
 
@@ -151,13 +152,12 @@ describe("Story 18.105 — o fio", () => {
     );
   });
 
-  it("a tabela mantém os rótulos e passa ao tooltip se a etapa é a Paga (P-4)", () => {
+  it("a tabela usa os rótulos de faixa e passa ao tooltip se a etapa é a Paga (P-1 da 18.106 revê a P-4)", () => {
     const fonte = ler("components/funnels/crossed-funnel-daily-table.tsx");
-    expect(fonte).toMatch(/>\s*Leads A\+B\s*</);
-    expect(fonte).toMatch(/>\s*Leads D\s*</);
+    expect(fonte).toMatch(/\{ROTULO_DA_FAIXA\[coluna\]\}/);
+    expect(fonte).not.toMatch(/>\s*Leads (A\+B|D)\s*</);
     expect(fonte).not.toMatch(/Ingressos A\+B|Ingressos D\b/);
     expect(fonte).toMatch(/const faixasDaPaga = stageType === "paid";/);
-    expect(fonte).toMatch(/tooltipDaColuna\(faixas, "ab", faixasDaPaga\)/);
-    expect(fonte).toMatch(/tooltipDaColuna\(faixas, "d", faixasDaPaga\)/);
+    expect(fonte).toMatch(/tooltipDaColuna\(faixas, coluna, faixasDaPaga\)/);
   });
 });
