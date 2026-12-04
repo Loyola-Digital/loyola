@@ -36,6 +36,7 @@ import {
   motivoDaListaDeLeads,
   respostasComFaixa,
   type FaixasDoDia,
+  COLUNAS_DAS_FAIXAS,
   type FonteDaLista,
   type LeadDaEtapa,
 } from "../utils/faixas-por-dia.js";
@@ -1873,7 +1874,10 @@ export default fp(async function leadScoringRoutes(fastify) {
       // ele, o dia do negócio.
       const ate = query.data.ate ?? businessToday();
       const desde = inicioDaJanela(query.data.days, ate);
-      const base = { desde, ate, porDia: [] as FaixasDoDia[], respostas: 0, casadas: 0, semLead: 0 };
+      // Story 18.106 (AC3): `colunas` em TODA resposta, para a web separar a API
+      // antiga (sem "c") de "conta feita, nenhum C".
+      const colunas = COLUNAS_DAS_FAIXAS;
+      const base = { desde, ate, colunas, porDia: [] as FaixasDoDia[], respostas: 0, casadas: 0, semLead: 0 };
 
       // AC2/AC5: a mesma fonte que a aba Lead Scoring mostra (rota `results`).
       const [scoringRow] = await fastify.db
@@ -1981,7 +1985,7 @@ export default fp(async function leadScoringRoutes(fastify) {
       // sem lista não há contra o que casar. A contagem nem é chamada.
       if (motivo) return { ...base, configurado: true, fonte, motivo };
 
-      return { desde, ate, configurado: true, fonte, ...contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate }) };
+      return { desde, ate, colunas, configurado: true, fonte, ...contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate }) };
     },
   );
 

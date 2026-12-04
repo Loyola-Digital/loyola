@@ -60,12 +60,22 @@ export interface FaixasDoDia {
   dia: string;
   /** Leads do dia com resposta na faixa A ou B. */
   ab: number;
+  /** Leads do dia com resposta na faixa C (Story 18.106; antes era descartada). */
+  c: number;
   /** Leads do dia com resposta na faixa D. */
   d: number;
 }
 
+/**
+ * Story 18.106 (AC3): as colunas que esta API conta, no topo da resposta. A web
+ * decide pela presença de `"c"` AQUI, nunca pela de `c` nos itens: com
+ * `porDia: []`, a API antiga (sem C) e a nova sem nenhum C chegam iguais.
+ */
+export const COLUNAS_DAS_FAIXAS = ["ab", "c", "d"] as const;
+export type ColunaDaFaixa = (typeof COLUNAS_DAS_FAIXAS)[number];
+
 export interface ContagemDeFaixasPorDia {
-  /** Só os dias com algum lead A+B ou D, em ordem crescente. */
+  /** Só os dias com algum lead A+B, C ou D, em ordem crescente. */
   porDia: FaixasDoDia[];
   /** Respostas com e-mail ou telefone — as que podem casar com um lead. */
   respostas: number;
@@ -77,10 +87,14 @@ export interface ContagemDeFaixasPorDia {
 
 const normalizarEmail = (email: string): string => email.trim().toLowerCase();
 
-/** `A`/`B` → `ab`; `D` → `d`; o resto (C, faixa desconhecida, sem faixa) → nada. */
-function colunaDaFaixa(faixa: string | null): "ab" | "d" | null {
+/**
+ * `A`/`B` → `ab`; `C` → `c` (Story 18.106); `D` → `d`; o resto (faixa
+ * desconhecida, sem faixa) → nada (P-2 da 18.106).
+ */
+export function colunaDaFaixa(faixa: string | null): ColunaDaFaixa | null {
   const f = (faixa ?? "").trim().toUpperCase();
   if (f === "A" || f === "B") return "ab";
+  if (f === "C") return "c";
   if (f === "D") return "d";
   return null;
 }
@@ -100,7 +114,7 @@ export function contarFaixasPorDia(
     if (tel && !leadPorTelefone.has(tel)) leadPorTelefone.set(tel, i);
   });
 
-  const faixaDoLead = new Map<number, "ab" | "d" | null>();
+  const faixaDoLead = new Map<number, ColunaDaFaixa | null>();
   let comIdentificador = 0;
   let semLead = 0;
 
@@ -126,7 +140,7 @@ export function contarFaixasPorDia(
     if (!coluna) continue;
     const dia = leads[lead].dia;
     if (!dia || dia < janela.desde || dia > janela.ate) continue;
-    const linha = porDia.get(dia) ?? { dia, ab: 0, d: 0 };
+    const linha = porDia.get(dia) ?? { dia, ab: 0, c: 0, d: 0 };
     linha[coluna]++;
     porDia.set(dia, linha);
   }
