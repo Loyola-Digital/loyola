@@ -18,6 +18,7 @@ import {
 } from "@loyola-x/shared/src/taxa-conversao-lp";
 import {
   aplicarVisitasNaDadosDiarios,
+  consolidadaComVendas,
   consolidadaDoDia,
   consolidadaDoPeriodo,
   estadoDasVisitas,
@@ -139,22 +140,27 @@ describe("(d) o fio da tela (gate @qa: a biblioteca travada não prova que a tel
   const dash = ler("../../../components/funnels/launch-dashboard.tsx");
   const hook = ler("../../hooks/use-visitas-da-lp.ts");
   const funil = ler("../../../components/funnels/conversion-funnel.tsx");
+  const etapas = ler("../../hooks/use-funnel-stages.ts");
 
   it("a tabela recebe as linhas e o Total com as visitas (não `paidRows`/`paidTotals` crus)", () => {
     expect(dash).toMatch(/<CrossedFunnelDailyTable\s+rows=\{dadosDiariosComVisitas\.rows\}\s+totals=\{dadosDiariosComVisitas\.totals\}/);
     expect(dash).toMatch(
-      /aplicarVisitasNaDadosDiarios\(paidRows, paidTotals, visitasDaLp, resultadoDoPeriodo\)/,
+      /aplicarVisitasNaDadosDiarios\(paidRows, paidTotals, estadoDaConsolidada, resultadoDoPeriodo\)/,
     );
   });
-  it("na Paga o resultado do período são os ingressos únicos de todas as origens", () => {
+  it("o resultado do período: ingressos únicos de todas as origens na Paga, leads na Gratuita", () => {
     expect(dash).toContain(
-      "const resultadoDoPeriodo = ehPaga && ingressosNoPeriodo ? ingressosNoPeriodo.totais : resultadoDaLinha(paidTotals);",
+      "const resultadoDoPeriodo = ehPaga ? (ingressosNoPeriodo?.totais ?? 0) : metrics.totalLeads;",
     );
   });
-  it("o Funil usa os visitantes do período, e o 'pendente' fixo saiu do dashboard", () => {
+  it("gate REQ-001: o estado passa pelas vendas (ingressos, erro, semDados) antes da tabela e do Funil", () => {
     expect(dash).toMatch(
-      /consolidada: consolidadaDoPeriodo\(\s*ehPaga \? \(ingressosNoPeriodo\?\.totais \?\? 0\) : metrics\.totalLeads,\s*visitasDaLp,\s*\)/,
+      /consolidadaComVendas\(visitasDaLp, \{\s*ehPaga,\s*temIngressos: !!ingressosNoPeriodo,\s*erro: salesError,\s*semDados: !!salesData\?\.semDados,\s*\}\)/,
     );
+    expect(dash).toContain("const { data: salesData, isError: salesError } = useStageSalesData(");
+  });
+  it("o Funil usa o MESMO resultado e estado do Total; nenhum `?? 0` nem 'pendente' na chamada", () => {
+    expect(dash).toContain("consolidada: consolidadaDoPeriodo(resultadoDoPeriodo, estadoDaConsolidada),");
     expect(dash).not.toContain('motivo: "pendente"');
     expect(dash).toContain("const visitasDaLp = useVisitasDaLp(projectId, funnel.id, stageId, days);");
   });
@@ -167,5 +173,49 @@ describe("(d) o fio da tela (gate @qa: a biblioteca travada não prova que a tel
     // A opção, não a palavra (o comentário do hook explica por que ela não está lá).
     expect(hook).not.toMatch(/refetchInterval\s*:/);
     expect(hook).toContain("staleTime: 10 * 60 * 1000");
+    expect(hook).toContain('queryKey: ["visitas-da-lp", projectId, funnelId, stageId, days, ate]');
+  });
+  it("gate REL-001: salvar a etapa (página da aba Analytics) invalida as visitas da etapa", () => {
+    const update = etapas.slice(etapas.indexOf("export function useUpdateStage"), etapas.indexOf("export function useDeleteStage"));
+    expect(update).toContain('queryClient.invalidateQueries({ queryKey: ["visitas-da-lp", projectId, funnelId, stageId] });');
+  });
+});
+
+describe("(e) gate REQ-001 — Paga sem ingressos não tem Consolidada", () => {
+  const visitas = ok();
+  const paga = { ehPaga: true, temIngressos: false, erro: false, semDados: false };
+
+  it("Paga com ingressos → as visitas decidem (número)", () => {
+    expect(consolidadaComVendas(visitas, { ...paga, temIngressos: true })).toBe(visitas);
+  });
+  it("vendas carregando → '—' sem motivo; nunca 0% nem leads", () => {
+    const e = consolidadaComVendas(visitas, paga);
+    expect(e).toEqual({ tipo: "carregando" });
+    expect(consolidadaDoPeriodo(0, e)).toEqual({ valor: null });
+  });
+  it("etapa sem vendas lidas → sem_vendas, com a mensagem", () => {
+    const e = consolidadaComVendas(visitas, { ...paga, semDados: true });
+    expect(e).toEqual({ tipo: "sem", motivo: "sem_vendas" });
+    expect(mensagemDaConsolidada(consolidadaDoPeriodo(0, e))).toBe(MENSAGEM_SEM_CONSOLIDADA.sem_vendas);
+  });
+  it("erro nas vendas → erro com o detalhe (ganha do semDados)", () => {
+    const e = consolidadaComVendas(visitas, { ...paga, erro: true, semDados: true });
+    expect(e).toMatchObject({ tipo: "sem", motivo: "erro" });
+    expect(e.tipo === "sem" && e.detalhe).toMatch(/vendas da etapa/);
+  });
+  it("motivo das visitas ganha (ex.: sem_filtro, que se arruma na aba Analytics)", () => {
+    const semFiltro: EstadoDasVisitas = { tipo: "sem", motivo: "sem_filtro" };
+    expect(consolidadaComVendas(semFiltro, { ...paga, semDados: true })).toBe(semFiltro);
+  });
+  it("Gratuita ignora as vendas", () => {
+    expect(consolidadaComVendas(visitas, { ...paga, ehPaga: false, semDados: true })).toBe(visitas);
+  });
+  it("na tabela: Paga sem ingressos → nenhuma linha nem o Total com número", () => {
+    const linhas = [
+      { date: "2026-12-01", leadsPagos: 5, leadsOrg: 1, leadsSemTrack: 0 },
+      { date: "2026-12-02", leadsPagos: 3, leadsOrg: 0, leadsSemTrack: 0 },
+    ] as DailyRow[];
+    const r = aplicarVisitasNaDadosDiarios(linhas, { date: "Total", leadsPagos: 8, leadsOrg: 1, leadsSemTrack: 0 } as DailyRow, consolidadaComVendas(visitas, paga), 0);
+    expect([...r.rows.map((x) => x.txConvConsolidada.valor), r.totals.txConvConsolidada.valor]).toEqual([null, null, null]);
   });
 });

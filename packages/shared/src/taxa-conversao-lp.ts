@@ -43,7 +43,8 @@ export type MotivoSemConsolidada =
   | "sem_filtro"
   | "pendente"
   | "ga4_pendente"
-  | "api_atras";
+  | "api_atras"
+  | "sem_vendas";
 
 export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   sem_fonte: "Sem GA4 nem Plausible neste projeto — não há como contar as visitas da LP.",
@@ -54,6 +55,10 @@ export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   ga4_pendente: "Este projeto usa o GA4, e a Consolidada por enquanto lê só o Plausible.",
   api_atras:
     "A API ainda não lê as visitas da LP — provavelmente está atrás do painel. Veja o aviso de versão no topo.",
+  // Story 18.108 (gate REQ-001): na Captação Paga o resultado são os ingressos
+  // únicos, que vêm da planilha de vendas da etapa. Sem ela não há numerador.
+  sem_vendas:
+    "Na Captação Paga a Consolidada conta os ingressos únicos, e esta etapa não tem vendas lidas (veja a planilha de vendas da etapa).",
 };
 
 /** Consolidada: resultado total ÷ usuários únicos na LP × 100, ou o motivo de não haver. */

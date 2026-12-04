@@ -107,6 +107,34 @@ export function consolidadaDoPeriodo(resultado: number, estado: EstadoDasVisitas
   return consolidadaCom(resultado, estado.tipo === "ok" ? estado.periodo : undefined, estado);
 }
 
+/**
+ * Story 18.108 (gate REQ-001) — na Captação Paga o resultado são os ingressos
+ * únicos (planilha de vendas). Sem eles, o dashboard cai para os LEADS nas
+ * linhas e para 0 no período: com o "pendente" fixo isso não aparecia; com as
+ * visitas viraria 0% no Funil e leads sob a fórmula de ingressos na tabela.
+ * Sem ingressos, a Consolidada inteira fica sem número:
+ * - erro da consulta de vendas → `erro`;
+ * - etapa sem vendas lidas (`semDados`) → `sem_vendas`;
+ * - senão (ainda carregando) → "—" sem motivo.
+ * Um motivo das VISITAS ganha (é configuração que o gestor arruma na hora).
+ * Fora da Paga, as visitas decidem sozinhas.
+ */
+export function consolidadaComVendas(
+  visitas: EstadoDasVisitas,
+  vendas: { ehPaga: boolean; temIngressos: boolean; erro: boolean; semDados: boolean },
+): EstadoDasVisitas {
+  if (!vendas.ehPaga || vendas.temIngressos || visitas.tipo === "sem") return visitas;
+  if (vendas.erro) {
+    return {
+      tipo: "sem",
+      motivo: "erro",
+      detalhe: "Não foi possível carregar as vendas da etapa — sem os ingressos únicos não há a Consolidada.",
+    };
+  }
+  if (vendas.semDados) return { tipo: "sem", motivo: "sem_vendas" };
+  return { tipo: "carregando" };
+}
+
 /** O resultado que a linha já conta: leads (Gratuita) ou ingressos únicos (Paga). */
 export function resultadoDaLinha(row: Pick<DailyRow, "leadsPagos" | "leadsOrg" | "leadsSemTrack">): number {
   return row.leadsPagos + row.leadsOrg + row.leadsSemTrack;
