@@ -18,7 +18,11 @@
 import { z } from "zod";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import fp from "fastify-plugin";
+import { inicioDaJanela } from "@loyola-x/shared";
 import {
+  funnelStages,
+  funnels,
+  ga4Connections,
   metaAdInsightsDaily,
   plausibleConfig,
   plausibleProjectSites,
@@ -26,8 +30,19 @@ import {
   projectMembers,
 } from "../db/schema.js";
 import { decryptGa4Secret, encryptGa4Secret } from "../services/ga4.js";
-import { invalidarAnalyticsDoProjeto } from "../services/analytics-cache.js";
 import {
+  gravarCacheAnalytics,
+  invalidarAnalyticsDoProjeto,
+  lerCacheAnalytics,
+} from "../services/analytics-cache.js";
+import { businessToday } from "../utils/sale-date.js";
+import {
+  decidirFonteDasVisitas,
+  porDiaNaJanela,
+  type RespostaVisitasDaLp,
+} from "../utils/visitas-da-lp.js";
+import {
+  visitantesDaLp,
   listarSites,
   listarSitesPorSessao,
   montarDashboardCompleto,
@@ -40,6 +55,21 @@ import {
 } from "../services/plausible.js";
 
 const projectParamsSchema = z.object({ projectId: z.string().uuid() });
+
+const stageParamsSchema = z.object({
+  projectId: z.string().uuid(),
+  funnelId: z.string().uuid(),
+  stageId: z.string().uuid(),
+});
+
+/** Story 18.108: a janela da tabela — `days` dias terminando no `ate` do navegador. */
+const visitasQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(3650).default(90),
+  ate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
 
 const configSchema = z.object({
   baseUrl: z.string().trim().url("Informe a URL completa (https://…)"),
@@ -469,4 +499,95 @@ export default fp(async function plausibleRoutes(fastify) {
       });
     }
   });
+
+  /**
+   * Story 18.108 — visitantes da LP por dia e do período, para a Tx Conv.
+   * Consolidada da Dados diários e do Funil de Conversão do lançamento.
+   *
+   * A janela é a da TABELA (`days` dias até o `ate` do navegador, como a rota
+   * `faixas-por-dia` da 18.103) e volta na resposta para a web conferir: uma API
+   * que ignorasse o `ate` responderia 200 com outro período. Só o Plausible
+   * (decisão do gestor); o GA4 do projeto vira motivo `ga4_pendente`.
+   */
+  fastify.get(
+    "/api/projects/:projectId/funnels/:funnelId/stages/:stageId/visitas-da-lp",
+    async (request, reply) => {
+      const params = stageParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+      const query = visitasQuerySchema.safeParse(request.query);
+      if (!query.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+
+      const { projectId, funnelId, stageId } = params.data;
+      const project = await getProjectAccess(projectId, request.userId, request.userRole);
+      if (!project) return reply.code(404).send({ error: "Projeto não encontrado" });
+
+      const [stage] = await fastify.db
+        .select({ filtro: funnelStages.ga4PageFilter, funnelProject: funnels.projectId })
+        .from(funnelStages)
+        .innerJoin(funnels, eq(funnelStages.funnelId, funnels.id))
+        .where(and(eq(funnelStages.id, stageId), eq(funnelStages.funnelId, funnelId)))
+        .limit(1);
+      if (!stage || stage.funnelProject !== projectId) {
+        return reply.code(404).send({ error: "Etapa não encontrada" });
+      }
+
+      const ate = query.data.ate ?? businessToday();
+      const desde = inicioDaJanela(query.data.days, ate);
+      const base: RespostaVisitasDaLp = { desde, ate, fonte: null, porDia: [], periodo: null };
+
+      const [site] = await fastify.db
+        .select({ siteId: plausibleProjectSites.siteId })
+        .from(plausibleProjectSites)
+        .where(eq(plausibleProjectSites.projectId, projectId))
+        .limit(1);
+      const [ga4] = site
+        ? [undefined]
+        : await fastify.db
+            .select({ id: ga4Connections.id })
+            .from(ga4Connections)
+            .where(eq(ga4Connections.projectId, projectId))
+            .limit(1);
+      const creds = site ? await lerCreds() : null;
+
+      const fonte = decidirFonteDasVisitas({
+        temSitePlausible: !!site,
+        temInstanciaPlausible: !!creds,
+        temGa4: !!ga4,
+        filtro: stage.filtro,
+      });
+      if (fonte.tipo === "motivo") {
+        return { ...base, motivo: fonte.motivo, ...(fonte.erro ? { erro: fonte.erro } : {}) };
+      }
+
+      // O filtro entra na chave: trocar a página da etapa não pode servir o
+      // número da página antiga. O prefixo do projeto mantém a invalidação.
+      const chave = `${projectId}:visitas-lp:${stageId}:${desde}:${ate}:${fonte.filtro}:${site!.siteId}`;
+      const emCache = lerCacheAnalytics(chave) as RespostaVisitasDaLp | undefined;
+      if (emCache) return emCache;
+
+      try {
+        const visitas = await visitantesDaLp(creds!, site!.siteId, desde, ate, fonte.filtro);
+        const resposta: RespostaVisitasDaLp = {
+          ...base,
+          fonte: "plausible",
+          porDia: porDiaNaJanela(visitas.porDia, { desde, ate }),
+          periodo: visitas.periodo,
+        };
+        gravarCacheAnalytics(chave, resposta);
+        return resposta;
+      } catch (err) {
+        // Erro não entra no cache (regra da 18.90): a próxima abertura tenta de novo.
+        request.log.warn({ err, stageId }, "[plausible] visitas-da-lp falhou");
+        return {
+          ...base,
+          fonte: "plausible" as const,
+          motivo: "erro" as const,
+          erro:
+            err instanceof Error
+              ? `O Plausible recusou a consulta das visitas da LP: ${err.message}`
+              : "Erro ao consultar o Plausible.",
+        };
+      }
+    },
+  );
 });

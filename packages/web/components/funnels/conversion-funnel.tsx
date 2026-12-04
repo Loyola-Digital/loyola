@@ -2,7 +2,7 @@
 
 import { fmtInt } from "@/lib/utils/format-number";
 import {
-  MENSAGEM_SEM_CONSOLIDADA,
+  mensagemDaConsolidada,
   type TxConvConsolidada,
 } from "@loyola-x/shared/src/taxa-conversao-lp";
 
@@ -179,7 +179,7 @@ export function ConversionFunnel({
                       ↓ Mídia Paga {pct(passoDaLp.midiaPaga)} · Consolidada{" "}
                       {pct(passoDaLp.consolidada.valor)}
                       {passoDaLp.consolidada.motivo && (
-                        <title>{MENSAGEM_SEM_CONSOLIDADA[passoDaLp.consolidada.motivo]}</title>
+                        <title>{mensagemDaConsolidada(passoDaLp.consolidada)}</title>
                       )}
                     </>
                   ) : (

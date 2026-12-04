@@ -81,10 +81,12 @@ import { useFunnelStage, useSalvarCorrecaoDeLp, useUpdateStage } from "@/lib/hoo
 import { useCampaignPicker, useUpdateFunnel } from "@/lib/hooks/use-funnels";
 import { useCrossedFunnelMetrics } from "@/lib/hooks/use-crossed-funnel-metrics";
 import { overrideCplWithUniqueIngressos } from "@/lib/utils/funnel-metrics";
-import { txConvConsolidada, txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
+import { txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { deveMostrarDadosDiarios } from "@/lib/utils/dados-diarios-visivel";
 import { useSurveyAggregation } from "@/lib/hooks/use-survey-aggregation";
 import { useFaixasPorDia } from "@/lib/hooks/use-faixas-por-dia";
+import { useVisitasDaLp } from "@/lib/hooks/use-visitas-da-lp";
+import { aplicarVisitasNaDadosDiarios, consolidadaDoPeriodo, resultadoDaLinha } from "@/lib/utils/visitas-da-lp";
 import { deveMostrarColunasDeFaixa, estadoNaEtapa } from "@/lib/utils/faixas-por-dia";
 import { useStageSalesData } from "@/lib/hooks/use-stage-sales-data";
 import { useStageSalesByDay } from "@/lib/hooks/use-stage-sales-by-day";
@@ -226,6 +228,16 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
     const totais = all.reduce((s, v) => s + v.pago + v.org + v.semTrack, 0);
     return overrideCplWithUniqueIngressos(metrics.totals, pagos, totais);
   }, [metrics.totals, ingUnicosByDay]);
+  // Story 18.108: a Consolidada com os visitantes da LP (Plausible). Só a tabela
+  // recebe as linhas com a taxa — os gráficos seguem com `paidRows`. O Total
+  // divide pelo período (nunca a soma dos dias); na Paga o resultado do período
+  // são os ingressos únicos de todas as origens.
+  const visitasDaLp = useVisitasDaLp(projectId, funnel.id, stageId, days);
+  const resultadoDoPeriodo = ehPaga && ingressosNoPeriodo ? ingressosNoPeriodo.totais : resultadoDaLinha(paidTotals);
+  const dadosDiariosComVisitas = useMemo(
+    () => aplicarVisitasNaDadosDiarios(paidRows, paidTotals, visitasDaLp, resultadoDoPeriodo),
+    [paidRows, paidTotals, visitasDaLp, resultadoDoPeriodo],
+  );
 
   const survey = useSurveyAggregation(projectId, funnel.id, stageId ?? null);
   // Story 18.103: Leads A+B e Leads D na "Dados diários" — só Paga e Gratuita (AC1).
@@ -749,8 +761,8 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
         qtdDias: metrics.rows.length,
       }) ? (
         <CrossedFunnelDailyTable
-          rows={paidRows}
-          totals={paidTotals}
+          rows={dadosDiariosComVisitas.rows}
+          totals={dadosDiariosComVisitas.totals}
           surveyTotal={survey.totalResponses}
           surveyMatched={survey.matchedResponses}
           surveyUnmatched={survey.unmatchedResponses}
@@ -891,9 +903,9 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
                 ehPaga ? (ingressosNoPeriodo?.pagos ?? 0) : metrics.leadsPagos,
                 overview?.totalLandingPageViews ?? 0,
               ),
-              consolidada: txConvConsolidada(
+              consolidada: consolidadaDoPeriodo(
                 ehPaga ? (ingressosNoPeriodo?.totais ?? 0) : metrics.totalLeads,
-                { motivo: "pendente" },
+                visitasDaLp,
               ),
             }}
           />
