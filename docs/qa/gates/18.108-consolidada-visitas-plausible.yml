@@ -1,8 +1,14 @@
 schema: 1
 story: "18.108"
 story_title: "Tx Conv. Consolidada com número — visitas da LP pelo Plausible"
-gate: FAIL
+gate: PASS
+previous_gate: FAIL  # iteração 1, 2026-12-04 (REQ-001, REL-001)
 status_reason: >-
+  Re-check depois de 0a997a9b: REQ-001 e REL-001 fechados, com fio e reversão
+  provados pelo dev e quatro armadilhas novas injetadas pelo @qa, todas mortas.
+  Restam REL-002 (low, @devops, ordem do contrato) e REQ-002 (low,
+  pré-existente, Mídia Paga) e a T4 depois do deploy.
+  --- Motivo do FAIL da iteração 1:
   Implementação sólida (rota, eco da janela, cache, motivos, fio da tela com
   reversão provada e payload real da T0), mas duas falhas médias com conserto
   pequeno: (1) na Captação Paga sem os ingressos únicos (vendas ainda carregando
@@ -15,8 +21,8 @@ status_reason: >-
 reviewer: "Quinn (@qa)"
 updated: "2026-12-04"
 branch: feat/18.108-consolidada-plausible
-commits: ["1286b2fd", "3ec0f285"]
-iteration: 1
+commits: ["1286b2fd", "3ec0f285", "0a997a9b"]
+iteration: 2
 coderabbit_status: SKIPPED  # CLI só WSL/Windows; ambiente macOS (prática desde 18.54)
 
 top_issues:
@@ -140,7 +146,58 @@ blast_radius:
   - "Dados diários e Funil do lançamento (todas as etapas com Plausible + página)"
   - "tooltip da Consolidada (mensagemDaConsolidada) — Perpétuo/LPs seguem com MENSAGEM_SEM_CONSOLIDADA"
 
+recheck_2026-12-04_0a997a9b:
+  verdict: PASS
+  fixed:
+    REQ-001: >-
+      `consolidadaComVendas` (lib/utils/visitas-da-lp.ts): Paga sem ingressos →
+      carregando / sem_vendas (motivo novo no shared) / erro; motivo das visitas
+      ganha. Dashboard: Total e Funil com o mesmo `resultadoDoPeriodo` e
+      `estadoDaConsolidada`; o `?? 0` saiu da chamada do Funil.
+    REL-001: >-
+      `useUpdateStage` invalida ["visitas-da-lp", projectId, funnelId, stageId];
+      único escritor de ga4PageFilter na web (grep: ga4-stage-tab via
+      useUpdateStage; use-ga4/use-plausible só leem).
+  anti_hallucination:
+    - claim: "prefixo da invalidação casa com a chave do hook"
+      verified: "use-visitas-da-lp.ts queryKey [visitas-da-lp, projectId, funnelId, stageId, days, ate]; teste trava as duas strings"
+    - claim: "nenhum outro caminho grava ga4PageFilter"
+      verified: "grep em components/app/lib: só ga4-stage-tab.tsx (updateStage) e tipos"
+  mutations_dev:   # reproduzidas na entrega
+    - { mutant: "Funil sem estadoDaConsolidada", result: KILLED }
+    - { mutant: "tabela sem estadoDaConsolidada", result: KILLED }
+    - { mutant: "sem invalidação", result: KILLED }
+    - { mutant: "lib sem a guarda de vendas", result: KILLED }
+  mutations_qa:
+    - { mutant: "chave da invalidação fora de ordem", result: KILLED }
+    - { mutant: "sem o ramo sem_vendas (cai em carregando)", result: KILLED }
+    - { mutant: "temIngressos: !!salesData", result: KILLED }
+    - { mutant: "semDados: false no fio", result: KILLED }
+  checks:
+    typecheck_web: PASS
+    typecheck_api: PASS
+    tests_web: "193 arquivos / 2863 PASS"
+    tests_api_18108: "22/22 PASS"
+    lint: PASS  # next lint do dev nos arquivos do delta
+  coverage_after:
+    AC3: PASS
+    AC4: PASS
+    AC5: PASS
+    AC6: PASS
+  new_findings:
+    - id: REQ-002
+      severity: low
+      category: requirements
+      finding: >-
+        Pré-existente (18.91), fora do escopo: a Tx Conv. Mídia Paga do Funil usa
+        `ingressosNoPeriodo?.pagos ?? 0` → 0% na Paga sem ingressos. Anotado
+        pelo dev; decisão do @po.
+  open:
+    - "REL-002 (low, @devops): contrato 68; a 18.105 vira 69 se entrar depois"
+    - "T4: conferência no dg-pg06 depois do deploy (página já configurada pelo gestor)"
+
 recommended_action: >-
-  Voltar ao @dev: REQ-001 e REL-001 (mudanças locais em launch-dashboard.tsx e
-  use-funnel-stages.ts, com teste e fio). REL-002 é para o @devops na ordem de
-  merge. Re-gate no mesmo arquivo.
+  @devops: push e PR da branch feat/18.108-consolidada-plausible (3 commits +
+  este gate), respeitando REL-002 na ordem do contrato. Depois do deploy, T4 no
+  dg-pg06: Consolidada com número e o denominador igual ao card "Visitantes
+  únicos" do Plausible com o filtro da etapa.
