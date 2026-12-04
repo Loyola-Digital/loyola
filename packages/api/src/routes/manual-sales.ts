@@ -23,7 +23,7 @@ import {
 } from "../db/schema.js";
 import { readSheetData } from "../services/google-sheets.js";
 import { classifyRefundStatus, isRefundBucket, reembolsosPorChave } from "../services/sales-status.js";
-import { manualSaleReceipts } from "../db/schema.js";
+import { manualSaleReceipts, manualSalePayments } from "../db/schema.js";
 import { enrollMember, decryptMemberkitKey } from "../services/memberkit.js";
 import { extrairComprovante, MIMES_IMAGEM, MIME_PDF } from "../services/comprovante-extract.js";
 import type { MemberkitEnrollmentStatus, MemberkitMemberStatus } from "@loyola-x/shared";
@@ -291,6 +291,61 @@ export default fp(async function manualSalesRoutes(fastify) {
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   }
 
+  /**
+   * O log de recebimentos das vendas pedidas, agrupado por venda e em ordem
+   * cronológica de ENTRADA do dinheiro (não de lançamento).
+   */
+  async function listarRecebimentos(saleIds: string[]) {
+    const porVenda = new Map<
+      string,
+      {
+        id: string;
+        amount: number;
+        paidAt: string;
+        method: string | null;
+        installmentNumber: number | null;
+        note: string | null;
+        createdByName: string;
+        createdAt: string;
+      }[]
+    >();
+    if (saleIds.length === 0) return porVenda;
+
+    const rows = await fastify.db
+      .select({
+        id: manualSalePayments.id,
+        manualSaleId: manualSalePayments.manualSaleId,
+        amount: manualSalePayments.amount,
+        paidAt: manualSalePayments.paidAt,
+        method: manualSalePayments.method,
+        installmentNumber: manualSalePayments.installmentNumber,
+        note: manualSalePayments.note,
+        createdAt: manualSalePayments.createdAt,
+        rawName: users.name,
+        email: users.email,
+      })
+      .from(manualSalePayments)
+      .leftJoin(users, eq(users.id, manualSalePayments.createdBy))
+      .where(inArray(manualSalePayments.manualSaleId, saleIds))
+      .orderBy(asc(manualSalePayments.paidAt), asc(manualSalePayments.createdAt));
+
+    for (const r of rows) {
+      const lista = porVenda.get(r.manualSaleId) ?? [];
+      lista.push({
+        id: r.id,
+        amount: Number(r.amount),
+        paidAt: r.paidAt,
+        method: r.method,
+        installmentNumber: r.installmentNumber,
+        note: r.note,
+        createdByName: displayUserName(r.rawName, r.email),
+        createdAt: r.createdAt.toISOString(),
+      });
+      porVenda.set(r.manualSaleId, lista);
+    }
+    return porVenda;
+  }
+
   /** Grava o status MemberKit numa venda manual (efeito colateral, nunca lança). */
   async function setMemberkitStatus(
     saleId: string,
@@ -478,9 +533,16 @@ export default fp(async function manualSalesRoutes(fastify) {
             ).map((r) => r.manualSaleId),
       );
 
+      // O log de recebimentos de todas as vendas da janela, numa consulta só.
+      // Vem com a lista (e não por uma rota por venda) porque a tabela mostra
+      // quanto já entrou em cada linha — seriam N requisições para desenhar uma
+      // tela.
+      const pagamentosPorVenda = await listarRecebimentos(rows.map((r) => r.id));
+
       const sales = rows.map((r) => ({
         ...shapeManualSale(r),
         temComprovante: idsComComprovante.has(r.id),
+        payments: pagamentosPorVenda.get(r.id) ?? [],
       }));
 
       // Vendas reembolsadas continuam na lista (histórico), mas saem dos
@@ -1320,6 +1382,134 @@ export default fp(async function manualSalesRoutes(fastify) {
         .returning();
 
       return shapeManualSale(updated);
+    },
+  );
+
+  // ---------------------------------------------------------------
+  // POST /:saleId/payments — lança um recebimento (o dinheiro entrou).
+  // Evento Presencial: a venda combina 10x de R$ 1.000 e, a cada mês, quem
+  // cuida do financeiro registra aqui o que caiu — com o dia em que caiu.
+  // ---------------------------------------------------------------
+  const paymentBodySchema = z.object({
+    amount: z.number().positive().finite(),
+    /** Dia da ENTRADA do dinheiro. */
+    paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data no formato AAAA-MM-DD"),
+    method: z.string().trim().max(40).optional().or(z.literal("").transform(() => undefined)),
+    installmentNumber: z.number().int().min(1).max(120).nullable().optional(),
+    note: z.string().trim().max(500).optional().or(z.literal("").transform(() => undefined)),
+  });
+
+  const paymentParamsSchema = saleParamsSchema.extend({
+    paymentId: z.string().uuid(),
+  });
+
+  fastify.post(
+    "/api/projects/:projectId/funnels/:funnelId/stages/:stageId/manual-sales/:saleId/payments",
+    async (request, reply) => {
+      const params = saleParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+
+      const body = paymentBodySchema.safeParse(request.body);
+      if (!body.success) {
+        return reply.code(400).send({ error: "Dados inválidos", details: body.error.flatten() });
+      }
+
+      const stage = await getStageContext(
+        params.data.projectId,
+        params.data.funnelId,
+        params.data.stageId,
+        request.userId,
+        request.userRole,
+      );
+      if (!stage) return reply.code(404).send({ error: "Etapa não encontrada" });
+
+      const [sale] = await fastify.db
+        .select({ id: manualSales.id, installmentCount: manualSales.installmentCount })
+        .from(manualSales)
+        .where(and(eq(manualSales.id, params.data.saleId), eq(manualSales.stageId, params.data.stageId)))
+        .limit(1);
+      if (!sale) return reply.code(404).send({ error: "Venda não encontrada" });
+
+      // Apontar para uma parcela que o acordo não tem é erro de digitação, não
+      // dado novo: 12ª parcela num acordo de 10 some do calendário em silêncio.
+      const parcela = body.data.installmentNumber ?? null;
+      if (parcela != null && (sale.installmentCount == null || parcela > sale.installmentCount)) {
+        return reply.code(400).send({
+          error: sale.installmentCount == null
+            ? "Esta venda não tem parcelamento combinado — lance o recebimento sem número de parcela"
+            : `O acordo tem ${sale.installmentCount} parcelas — ${parcela} não existe`,
+        });
+      }
+
+      const [created] = await fastify.db
+        .insert(manualSalePayments)
+        .values({
+          manualSaleId: params.data.saleId,
+          amount: body.data.amount.toFixed(2),
+          paidAt: body.data.paidAt,
+          method: body.data.method ?? null,
+          installmentNumber: parcela,
+          note: body.data.note ?? null,
+          createdBy: request.userId,
+        })
+        .returning();
+
+      return reply.code(201).send({
+        id: created.id,
+        amount: Number(created.amount),
+        paidAt: created.paidAt,
+        method: created.method,
+        installmentNumber: created.installmentNumber,
+        note: created.note,
+        createdAt: created.createdAt.toISOString(),
+      });
+    },
+  );
+
+  // ---------------------------------------------------------------
+  // DELETE /:saleId/payments/:paymentId — apaga um lançamento errado.
+  // Não existe editar: o log vale pelo que foi lançado, e corrigir é apagar e
+  // lançar de novo (quem apagou fica no log do servidor).
+  // ---------------------------------------------------------------
+  fastify.delete(
+    "/api/projects/:projectId/funnels/:funnelId/stages/:stageId/manual-sales/:saleId/payments/:paymentId",
+    async (request, reply) => {
+      const params = paymentParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+
+      const stage = await getStageContext(
+        params.data.projectId,
+        params.data.funnelId,
+        params.data.stageId,
+        request.userId,
+        request.userRole,
+      );
+      if (!stage) return reply.code(404).send({ error: "Etapa não encontrada" });
+
+      // O saleId entra no WHERE (e não só o paymentId) pra um recebimento de
+      // outra venda não ser apagado por um id trocado na URL.
+      const [sale] = await fastify.db
+        .select({ id: manualSales.id })
+        .from(manualSales)
+        .where(and(eq(manualSales.id, params.data.saleId), eq(manualSales.stageId, params.data.stageId)))
+        .limit(1);
+      if (!sale) return reply.code(404).send({ error: "Venda não encontrada" });
+
+      const result = await fastify.db
+        .delete(manualSalePayments)
+        .where(
+          and(
+            eq(manualSalePayments.id, params.data.paymentId),
+            eq(manualSalePayments.manualSaleId, params.data.saleId),
+          ),
+        )
+        .returning({ id: manualSalePayments.id });
+
+      if (result.length === 0) {
+        return reply.code(404).send({ error: "Recebimento não encontrado" });
+      }
+
+      return { success: true };
     },
   );
 
