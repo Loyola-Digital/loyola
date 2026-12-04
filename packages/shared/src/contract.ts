@@ -775,4 +775,18 @@
 // telefone ou nome. Com a API antiga (v65/v66) a rota responde 200 sem `fonte`:
 // a Gratuita segue com o número; a Paga mostra "—" com o aviso de API atrás.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 67;
+//
+// v68 (Story 18.108 — Tx Conv. Consolidada com número pelo Plausible; sem
+// migration): rota NOVA `GET …/stages/:stageId/visitas-da-lp?days=N&ate=
+// YYYY-MM-DD`. Resposta: `{ desde, ate, fonte: "plausible" | null, motivo?,
+// erro?, porDia: { dia, visitantes }[], periodo: number | null }`. `periodo` são
+// os visitantes únicos da janela inteira (consulta própria ao Plausible, nunca
+// a soma dos dias); `porDia` traz só os dias com visita. Filtro = o
+// `ga4_page_filter` da etapa (mesmo da aba Analytics). `motivo`: `sem_fonte`
+// (nem Plausible nem GA4), `ga4_pendente` (projeto só com GA4), `sem_filtro`,
+// `erro` (com o texto do Plausible em `erro`). `desde`/`ate` voltam para a web
+// conferir a janela. Com a API antiga a rota responde 404 e a Consolidada
+// mostra "—" com o aviso de versão (`api_atras`). A Story 18.105 levou a v67
+// no merge (#1110), então esta é a próxima livre.
+// `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 68;

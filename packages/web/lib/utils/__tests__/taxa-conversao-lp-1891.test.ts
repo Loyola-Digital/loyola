@@ -206,8 +206,9 @@ describe("Story 18.91 — o fio das telas (gate @qa TEST-001)", () => {
       /\{fmtPercent\(totals\.txConvMidiaPaga\)\}\s*<\/TableCell>\s*<CelulaConsolidada taxa=\{totals\.txConvConsolidada\} \/>\s*<TableCell[^>]*>\s*\{fmtInt\(totals\.linkClicks\)\}/;
     expect(diario).toMatch(linha);
     expect(diario).toMatch(total);
-    // A Consolidada sem número mostra o motivo, não 0% (AC4).
-    expect(diario).toContain("title={taxa.motivo ? MENSAGEM_SEM_CONSOLIDADA[taxa.motivo] : undefined}");
+    // A Consolidada sem número mostra o motivo, não 0% (AC4). Story 18.108: o
+    // tooltip passa por `mensagemDaConsolidada`, que mostra o `detalhe` quando há.
+    expect(diario).toContain("title={mensagemDaConsolidada(taxa)}");
   });
 
   function colunaDoPerpetuo(chave: string): string {

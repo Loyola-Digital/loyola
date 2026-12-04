@@ -94,6 +94,10 @@ export function useUpdateStage(projectId: string, funnelId: string, stageId: str
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["funnel-stages", projectId, funnelId] });
       queryClient.invalidateQueries({ queryKey: ["funnel-stage", projectId, funnelId, stageId] });
+      // Story 18.108 (gate REL-001): a página da etapa (ga4PageFilter) é o filtro
+      // das visitas da Consolidada; sem isto, salvar a página na aba Analytics
+      // deixava a Dados diários "sem filtro" por até 10 min (staleTime do hook).
+      queryClient.invalidateQueries({ queryKey: ["visitas-da-lp", projectId, funnelId, stageId] });
       // Banner de campanhas órfãs (Epic 25) precisa re-checar quando campanhas
       // da etapa mudam — sem isso, banner persiste até F5
       queryClient.invalidateQueries({ queryKey: ["orphan-campaigns", projectId, funnelId] });

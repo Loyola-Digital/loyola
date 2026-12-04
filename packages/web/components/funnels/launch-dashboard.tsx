@@ -81,10 +81,12 @@ import { useFunnelStage, useSalvarCorrecaoDeLp, useUpdateStage } from "@/lib/hoo
 import { useCampaignPicker, useUpdateFunnel } from "@/lib/hooks/use-funnels";
 import { useCrossedFunnelMetrics } from "@/lib/hooks/use-crossed-funnel-metrics";
 import { overrideCplWithUniqueIngressos } from "@/lib/utils/funnel-metrics";
-import { txConvConsolidada, txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
+import { txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { deveMostrarDadosDiarios } from "@/lib/utils/dados-diarios-visivel";
 import { useSurveyAggregation } from "@/lib/hooks/use-survey-aggregation";
 import { useFaixasPorDia } from "@/lib/hooks/use-faixas-por-dia";
+import { useVisitasDaLp } from "@/lib/hooks/use-visitas-da-lp";
+import { aplicarVisitasNaDadosDiarios, consolidadaComVendas, consolidadaDoPeriodo } from "@/lib/utils/visitas-da-lp";
 import { deveMostrarColunasDeFaixa, estadoNaEtapa } from "@/lib/utils/faixas-por-dia";
 import { useStageSalesData } from "@/lib/hooks/use-stage-sales-data";
 import { useStageSalesByDay } from "@/lib/hooks/use-stage-sales-by-day";
@@ -154,7 +156,7 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
   const { data: overview, isLoading: overviewLoading } = useTrafficOverview(
     projectId, days, campaignIds.length > 0 ? campaignIds : null,
   );
-  const { data: salesData } = useStageSalesData(
+  const { data: salesData, isError: salesError } = useStageSalesData(
     ehPaga ? projectId : null,
     ehPaga ? funnel.id : null,
     ehPaga ? (stageId ?? null) : null,
@@ -226,6 +228,28 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
     const totais = all.reduce((s, v) => s + v.pago + v.org + v.semTrack, 0);
     return overrideCplWithUniqueIngressos(metrics.totals, pagos, totais);
   }, [metrics.totals, ingUnicosByDay]);
+  // Story 18.108: a Consolidada com os visitantes da LP (Plausible). Só a tabela
+  // recebe as linhas com a taxa — os gráficos seguem com `paidRows`. O Total e o
+  // Funil dividem o MESMO resultado do período pelos visitantes do período (nunca
+  // a soma dos dias): ingressos únicos de todas as origens na Paga, leads na
+  // Gratuita. Na Paga sem ingressos a Consolidada fica sem número (gate REQ-001):
+  // o `?? 0` abaixo nunca chega à tela, porque o estado não é "ok".
+  const visitasDaLp = useVisitasDaLp(projectId, funnel.id, stageId, days);
+  const estadoDaConsolidada = useMemo(
+    () =>
+      consolidadaComVendas(visitasDaLp, {
+        ehPaga,
+        temIngressos: !!ingressosNoPeriodo,
+        erro: salesError,
+        semDados: !!salesData?.semDados,
+      }),
+    [visitasDaLp, ehPaga, ingressosNoPeriodo, salesError, salesData?.semDados],
+  );
+  const resultadoDoPeriodo = ehPaga ? (ingressosNoPeriodo?.totais ?? 0) : metrics.totalLeads;
+  const dadosDiariosComVisitas = useMemo(
+    () => aplicarVisitasNaDadosDiarios(paidRows, paidTotals, estadoDaConsolidada, resultadoDoPeriodo),
+    [paidRows, paidTotals, estadoDaConsolidada, resultadoDoPeriodo],
+  );
 
   const survey = useSurveyAggregation(projectId, funnel.id, stageId ?? null);
   // Story 18.103: Leads A+B e Leads D na "Dados diários" — só Paga e Gratuita (AC1).
@@ -749,8 +773,8 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
         qtdDias: metrics.rows.length,
       }) ? (
         <CrossedFunnelDailyTable
-          rows={paidRows}
-          totals={paidTotals}
+          rows={dadosDiariosComVisitas.rows}
+          totals={dadosDiariosComVisitas.totals}
           surveyTotal={survey.totalResponses}
           surveyMatched={survey.matchedResponses}
           surveyUnmatched={survey.unmatchedResponses}
@@ -891,10 +915,7 @@ export function LaunchDashboard({ funnel, projectId, stageId, stageType, onCampa
                 ehPaga ? (ingressosNoPeriodo?.pagos ?? 0) : metrics.leadsPagos,
                 overview?.totalLandingPageViews ?? 0,
               ),
-              consolidada: txConvConsolidada(
-                ehPaga ? (ingressosNoPeriodo?.totais ?? 0) : metrics.totalLeads,
-                { motivo: "pendente" },
-              ),
+              consolidada: consolidadaDoPeriodo(resultadoDoPeriodo, estadoDaConsolidada),
             }}
           />
         </div>

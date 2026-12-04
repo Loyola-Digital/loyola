@@ -29,9 +29,22 @@ export function txConvMidiaPaga(resultadoPago: number, lpViews: number): number 
  * - `erro`: a consulta à fonte falhou.
  * - `sem_filtro`: a etapa não tem a página configurada (P16: não usa o site inteiro).
  * - `pendente`: a leitura de visitas por dia e por LP ainda não está ligada
- *   (Story 18.91, fatia A: as fontes estavam fora em 20/10/2026).
+ *   (Story 18.91, fatia A: as fontes estavam fora em 20/10/2026). Desde a
+ *   Story 18.108 só vale para as telas que ainda não leem as visitas
+ *   (Testes de LPs e Perpétuo).
+ * - `ga4_pendente` (Story 18.108): o projeto só tem GA4, e a Consolidada do
+ *   lançamento por enquanto lê só o Plausible.
+ * - `api_atras` (Story 18.108): a API não tem a rota das visitas (deploy em
+ *   ciclo diferente do painel).
  */
-export type MotivoSemConsolidada = "sem_fonte" | "erro" | "sem_filtro" | "pendente";
+export type MotivoSemConsolidada =
+  | "sem_fonte"
+  | "erro"
+  | "sem_filtro"
+  | "pendente"
+  | "ga4_pendente"
+  | "api_atras"
+  | "sem_vendas";
 
 export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   sem_fonte: "Sem GA4 nem Plausible neste projeto — não há como contar as visitas da LP.",
@@ -39,12 +52,29 @@ export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   sem_filtro: "Configure a página da etapa na aba Analytics para contar as visitas da LP.",
   pendente:
     "Ainda sem as visitas da LP: a leitura por dia e por LP (GA4/Plausible) entra na próxima etapa da Story 18.91.",
+  ga4_pendente: "Este projeto usa o GA4, e a Consolidada por enquanto lê só o Plausible.",
+  api_atras:
+    "A API ainda não lê as visitas da LP — provavelmente está atrás do painel. Veja o aviso de versão no topo.",
+  // Story 18.108 (gate REQ-001): na Captação Paga o resultado são os ingressos
+  // únicos, que vêm da planilha de vendas da etapa. Sem ela não há numerador.
+  sem_vendas:
+    "Na Captação Paga a Consolidada conta os ingressos únicos, e esta etapa não tem vendas lidas (veja a planilha de vendas da etapa).",
 };
 
 /** Consolidada: resultado total ÷ usuários únicos na LP × 100, ou o motivo de não haver. */
 export type TxConvConsolidada =
   | { valor: number | null; motivo?: undefined }
-  | { valor: null; motivo: MotivoSemConsolidada };
+  /**
+   * `detalhe` (Story 18.108) substitui o texto fixo do motivo quando há mais a
+   * dizer: a mensagem do Plausible no `erro`, as datas quando a janela não bate.
+   */
+  | { valor: null; motivo: MotivoSemConsolidada; detalhe?: string };
+
+/** O texto do tooltip de uma Consolidada sem número (`undefined` quando há número). */
+export function mensagemDaConsolidada(taxa: TxConvConsolidada): string | undefined {
+  if (!taxa.motivo) return undefined;
+  return taxa.detalhe ?? MENSAGEM_SEM_CONSOLIDADA[taxa.motivo];
+}
 
 /**
  * Consolidada a partir dos usuários únicos — ou do motivo de não haver.
@@ -55,9 +85,13 @@ export type TxConvConsolidada =
  */
 export function txConvConsolidada(
   resultadoTotal: number,
-  usuarios: number | { motivo: MotivoSemConsolidada },
+  usuarios: number | { motivo: MotivoSemConsolidada; detalhe?: string },
 ): TxConvConsolidada {
-  if (typeof usuarios !== "number") return { valor: null, motivo: usuarios.motivo };
+  if (typeof usuarios !== "number") {
+    return usuarios.detalhe
+      ? { valor: null, motivo: usuarios.motivo, detalhe: usuarios.detalhe }
+      : { valor: null, motivo: usuarios.motivo };
+  }
   if (!(usuarios > 0)) return { valor: null };
   return { valor: (resultadoTotal / usuarios) * 100 };
 }
@@ -67,10 +101,11 @@ export const FORMULA_TX_CONV = {
   midiaPagaLeads: "Tx Conv. Mídia Paga = leads pagos ÷ LP View do Meta × 100.",
   midiaPagaIngressos: "Tx Conv. Mídia Paga = ingressos únicos pagos ÷ LP View do Meta × 100.",
   midiaPagaVendas: "Tx Conv. Mídia Paga = vendas atribuídas a anúncio ÷ LP View do Meta × 100.",
+  // Story 18.108 (AC7): na Dados diários do lançamento o denominador é o Plausible.
   consolidadaLeads:
-    "Tx Conv. Consolidada = leads totais (pagos + orgânicos + sem rastreio, e-mail único) ÷ usuários únicos na LP (GA4/Plausible) × 100.",
+    "Tx Conv. Consolidada = leads totais (pagos + orgânicos + sem rastreio, e-mail único) ÷ visitantes únicos que viram a página da LP (Plausible) × 100. O dia das visitas é o do fuso do site no Plausible; o Total usa os visitantes do período, não a soma dos dias.",
   consolidadaIngressos:
-    "Tx Conv. Consolidada = ingressos únicos (todas as origens) ÷ usuários únicos na LP (GA4/Plausible) × 100.",
+    "Tx Conv. Consolidada = ingressos únicos (todas as origens) ÷ visitantes únicos que viram a página da LP (Plausible) × 100. O dia das visitas é o do fuso do site no Plausible; o Total usa os visitantes do período, não a soma dos dias.",
   consolidadaVendas:
     "Tx Conv. Consolidada = compradores únicos ÷ usuários únicos na LP (GA4/Plausible) × 100.",
 } as const;

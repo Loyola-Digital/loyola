@@ -1283,3 +1283,95 @@ export async function listarMetas(
     }))
     .filter((m) => m.nome);
 }
+
+// ============================================================
+// Story 18.108 — visitantes da LP por dia e do período (Tx Conv. Consolidada)
+// ============================================================
+
+/** Visitantes únicos da LP na janela: por dia e do período inteiro. */
+export interface VisitantesDaLp {
+  apiVersion: "v2" | "v1";
+  /** `YYYY-MM-DD` → visitantes únicos do dia. Só os dias com visita. */
+  porDia: Map<string, number>;
+  /**
+   * Visitantes únicos da janela inteira — consulta própria, NUNCA a soma dos
+   * dias: a mesma pessoa em dois dias é um visitante do período (AC1).
+   */
+  periodo: number;
+}
+
+/** `time:day` da v2: `{ dimensions: ["2026-12-01"], metrics: [12] }` → mapa. */
+export function serieDeVisitantesV2(
+  linhas: ReadonlyArray<{ metrics: number[]; dimensions: string[] }>,
+): Map<string, number> {
+  const porDia = new Map<string, number>();
+  for (const linha of linhas) {
+    const dia = String(linha.dimensions?.[0] ?? "").slice(0, 10);
+    const v = n(linha.metrics?.[0]);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dia) && v > 0) porDia.set(dia, v);
+  }
+  return porDia;
+}
+
+/** `timeseries` da v1: `{ date: "2026-12-01", visitors: 12 }` → mapa (dias zerados ficam fora). */
+export function serieDeVisitantesV1(
+  linhas: ReadonlyArray<Record<string, unknown>>,
+): Map<string, number> {
+  const porDia = new Map<string, number>();
+  for (const linha of linhas) {
+    const dia = String(linha.date ?? "").slice(0, 10);
+    const v = n(linha.visitors);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dia) && v > 0) porDia.set(dia, v);
+  }
+  return porDia;
+}
+
+/**
+ * Visitantes da LP por dia e do período, com o filtro de página da etapa
+ * (`contains event:page`, o mesmo da aba Analytics). Tenta a v2 e cai para a
+ * v1 como `montarDashboard`. Falha vira `PlausibleErro` — nunca "0 visitante",
+ * que seria indistinguível de um período sem tráfego.
+ */
+export async function visitantesDaLp(
+  creds: PlausibleCreds,
+  siteId: string,
+  desde: string,
+  ate: string,
+  pageFilter: string,
+): Promise<VisitantesDaLp> {
+  const [serie, periodo] = await Promise.all([
+    consultarV2(creds, siteId, desde, ate, ["visitors"], ["time:day"], pageFilter),
+    consultarV2(creds, siteId, desde, ate, ["visitors"], [], pageFilter),
+  ]);
+  if (serie.tipo === "erro") throw new PlausibleErro(serie.detalhe);
+  if (periodo.tipo === "erro") throw new PlausibleErro(periodo.detalhe);
+  if (serie.tipo === "ok" && periodo.tipo === "ok") {
+    return {
+      apiVersion: "v2",
+      porDia: serieDeVisitantesV2(serie.linhas),
+      // Linha ausente = período sem tráfego (mesma leitura de `montarDashboard`).
+      periodo: n(periodo.linhas[0]?.metrics?.[0] ?? 0),
+    };
+  }
+
+  // --- v1 (instância antiga) ---
+  const [serieV1, agregado] = await Promise.all([
+    chamar<{ results?: Array<Record<string, unknown>> }>(
+      creds,
+      `/api/v1/stats/timeseries?site_id=${encodeURIComponent(siteId)}&period=custom&date=${intervalo(desde, ate)}` +
+        `&metrics=visitors&interval=date${filtroV1(pageFilter)}`,
+    ),
+    consultarV1Agregado(creds, siteId, desde, ate, pageFilter),
+  ]);
+  if (!serieV1.ok) throw new PlausibleErro(mensagemDoPlausible(serieV1.erro, serieV1.status));
+  if (!agregado) {
+    throw new PlausibleErro(
+      `Nem a API v2 nem a v1 responderam para "${siteId}" — confira o domínio e o acesso da chave a ele.`,
+    );
+  }
+  return {
+    apiVersion: "v1",
+    porDia: serieDeVisitantesV1(serieV1.data.results ?? []),
+    periodo: n(agregado.visitors?.value ?? 0),
+  };
+}

@@ -1,0 +1,203 @@
+schema: 1
+story: "18.108"
+story_title: "Tx Conv. Consolidada com número — visitas da LP pelo Plausible"
+gate: PASS
+previous_gate: FAIL  # iteração 1, 2026-12-04 (REQ-001, REL-001)
+status_reason: >-
+  Re-check depois de 0a997a9b: REQ-001 e REL-001 fechados, com fio e reversão
+  provados pelo dev e quatro armadilhas novas injetadas pelo @qa, todas mortas.
+  Restam REL-002 (low, @devops, ordem do contrato) e REQ-002 (low,
+  pré-existente, Mídia Paga) e a T4 depois do deploy.
+  --- Motivo do FAIL da iteração 1:
+  Implementação sólida (rota, eco da janela, cache, motivos, fio da tela com
+  reversão provada e payload real da T0), mas duas falhas médias com conserto
+  pequeno: (1) na Captação Paga sem os ingressos únicos (vendas ainda carregando
+  ou etapa sem fonte de vendas) o Funil mostra Consolidada 0% e o Total da
+  tabela divide LEADS sob a fórmula de ingressos — viola o AC5 ("nunca 0% sem
+  conta"); (2) salvar a página da etapa na aba Analytics não invalida a consulta
+  `visitas-da-lp` (staleTime 10 min), então voltar para a Dados diários na mesma
+  sessão segue mostrando "sem filtro" por até 10 minutos — o fluxo que o gestor
+  acabou de fazer.
+reviewer: "Quinn (@qa)"
+updated: "2026-12-04"
+branch: feat/18.108-consolidada-plausible
+commits: ["1286b2fd", "3ec0f285", "0a997a9b"]
+iteration: 2
+coderabbit_status: SKIPPED  # CLI só WSL/Windows; ambiente macOS (prática desde 18.54)
+
+top_issues:
+  - id: REQ-001
+    severity: medium
+    category: requirements
+    refs: ["AC5", "AC3", "AC4"]
+    finding: >-
+      Paga sem `ingressosNoPeriodo` (null enquanto `salesTableData` carrega, ou
+      sem fonte de vendas): o Funil chama `consolidadaDoPeriodo(ingressosNoPeriodo?.totais ?? 0, …)`
+      → `{ valor: 0 }` — 0% com a barra de "Ingressos únicos" mostrando "—".
+      Medido: `consolidadaDoPeriodo(0, ok(período 4318))` = `{ valor: 0 }`.
+      No mesmo caso, `resultadoDoPeriodo` cai em `resultadoDaLinha(paidTotals)` =
+      LEADS e `paidRows` = `metrics.rows` (leads), enquanto o tooltip da coluna
+      (`isPaidCapture`) diz "ingressos ÷ visitantes" — número de leads sob rótulo
+      de ingressos. Antes da 18.108 o "pendente" fixo escondia os dois.
+    evidence:
+      - "packages/web/components/funnels/launch-dashboard.tsx:197-198 (paidRows = metrics.rows sem ingUnicosByDay)"
+      - "packages/web/components/funnels/launch-dashboard.tsx:236 (fallback para resultadoDaLinha(paidTotals))"
+      - "packages/web/components/funnels/launch-dashboard.tsx:905-908 (?? 0 no Funil)"
+      - "packages/web/components/funnels/crossed-funnel-daily-table.tsx:439-441 (fórmula de ingressos quando isPaidCapture)"
+    recommendation: >-
+      Na Paga, sem `ingressosNoPeriodo`, a Consolidada (linhas, Total e Funil)
+      sai "—" — `{ valor: null }` enquanto carrega; com motivo se a etapa não
+      tem fonte de vendas. Teste: estado Paga sem ingressos → nenhuma célula nem
+      o Funil com número; e o fio (o `?? 0` sai da chamada do Funil).
+  - id: REL-001
+    severity: medium
+    category: reliability
+    refs: ["AC6", "AC5"]
+    finding: >-
+      `useUpdateStage` (salvar/limpar a página na aba Analytics e "Usar filtro")
+      invalida `funnel-stages`, `funnel-stage` e `orphan-campaigns`, mas não
+      `["visitas-da-lp", …]`. O hook usa `staleTime: 10 min` e a chave não leva o
+      filtro: na mesma sessão, a Dados diários segue com "—"/sem_filtro (ou com a
+      página antiga) por até 10 min depois de salvar. A API está certa (sem_filtro
+      não entra no cache; o filtro está na chave do cache).
+    evidence:
+      - "packages/web/lib/hooks/use-funnel-stages.ts:94-99 (onSuccess sem visitas-da-lp)"
+      - "packages/web/lib/hooks/use-visitas-da-lp.ts:32,38 (queryKey sem filtro; staleTime 10 min)"
+      - "packages/web/components/funnels/ga4-stage-tab.tsx:240,275,430 (updateStage com ga4PageFilter)"
+    recommendation: >-
+      Invalidar `["visitas-da-lp", projectId, funnelId, stageId]` no onSuccess de
+      `useUpdateStage` (cobre também `useSalvarCorrecaoDeLp`). Teste de fio por
+      readFileSync em `use-funnel-stages.ts`.
+  - id: REL-002
+    severity: low
+    category: release
+    refs: ["AC8"]
+    finding: >-
+      Contrato 68 reservando o 67 para a 18.105, sem PR. Se a 18.105 entrar
+      DEPOIS desta com 67, a versão desce (68 → 67) e o aviso de API atrás erra.
+    recommendation: "@devops: quem entrar por último leva max(atual)+1; a 18.105 vira 69 se entrar depois."
+
+accepted_deviations:
+  - id: DEV-AC3
+    description: >-
+      `buildDailyRows`/`computeTotals`/`overrideCplWithUniqueIngressos` mantêm o
+      `pendente`; as visitas entram depois em `aplicarVisitasNaDadosDiarios`, só
+      onde há etapa. Segue a Dev Note do @po ("sem os visitantes, manter
+      pendente"); efeito na tela é o do AC3 e o AC9(f) não precisa inverter.
+    verdict: ACCEPTED
+
+coverage:
+  AC1: PASS   # v2 time:day + período em consulta própria, filtro contains, v1; fixture real 4343 × 4318
+  AC2: PASS   # eco desde/ate na rota; web compara e mostra o motivo com as datas
+  AC3: CONCERNS  # Gratuita e Paga com vendas OK; Paga sem ingressos → REQ-001
+  AC4: CONCERNS  # Funil OK com vendas; 0% sem ingressos → REQ-001
+  AC5: FAIL   # motivos OK; "nunca 0% sem conta" quebrado na Paga sem ingressos (REQ-001)
+  AC6: CONCERNS  # cache API correto; web não invalida ao trocar a página (REL-001)
+  AC7: PASS   # T0: fuso -03:00; fórmula do tooltip atualizada
+  AC8: PASS   # 68 + histórico; teste trava
+  AC9: PASS   # a–e cobertos; (f) não inverte por DEV-AC3; reversão provada API e web
+
+quality_checks:
+  code_review: CONCERNS
+  unit_tests: PASS
+  acceptance_criteria: FAIL
+  no_regressions: PASS     # 10 falhas da API idênticas na main 08d25ea3 (pré-existentes)
+  performance: PASS        # 2 chamadas ao Plausible por miss, cache 10 min, sem refetchInterval
+  security: PASS           # getProjectAccess + etapa ∈ funil ∈ projeto (404 testado); erro sem segredo
+  documentation: PASS
+  api_contract: PASS       # check 8 (Story 47.15): rota nova ⇒ 68 com histórico
+
+anti_hallucination:
+  - claim: "Funil da Paga sem ingressos mostra 0%"
+    verified: "sonda vitest: consolidadaDoPeriodo(0, ok período 4318) → { valor: 0 }"
+  - claim: "useUpdateStage não invalida visitas-da-lp"
+    verified: "packages/web/lib/hooks/use-funnel-stages.ts:94-99"
+  - claim: "default do QueryClient não muda o staleTime do hook"
+    verified: "packages/web/lib/providers.tsx:13 (5 min default; o hook fixa 10 min)"
+  - claim: "apiClient põe o status no erro (api_atras funciona)"
+    verified: "packages/web/lib/api-client.ts:43"
+  - claim: "nenhuma rota paramétrica captura …/stages/:stageId/visitas-da-lp numa API antiga"
+    verified: "grep em packages/api/src/routes: sem stages/:stageId/:param"
+  - claim: "Gratuita: Total da tabela = Funil"
+    verified: "use-crossed-funnel-metrics.ts:283 totalLeads = soma de totals = resultadoDaLinha(paidTotals)"
+
+mutations:
+  - mutant: "tabela recebe rows={paidRows}"
+    result: KILLED  # visitas-da-lp-18108 (d)
+  - mutant: "Total com resultadoDaLinha(paidTotals) em vez de resultadoDoPeriodo"
+    result: KILLED
+  - mutant: "web: período = soma dos dias (dev)"
+    result: KILLED
+  - mutant: "API: período = soma da série v2 (dev)"
+    result: KILLED
+
+technical_gates:
+  typecheck_api: PASS
+  typecheck_web: PASS
+  lint: PASS
+  tests_web: "193 arquivos / 2854 PASS"
+  tests_api: "5630 PASS / 10 FAIL pré-existentes (idênticos na main)"
+  next_build: SKIPPED
+
+meta_api_impact:
+  adds_meta_calls: NO   # a API só ganha chamadas ao Plausible
+
+blast_radius:
+  - "Dados diários e Funil do lançamento (todas as etapas com Plausible + página)"
+  - "tooltip da Consolidada (mensagemDaConsolidada) — Perpétuo/LPs seguem com MENSAGEM_SEM_CONSOLIDADA"
+
+recheck_2026-12-04_0a997a9b:
+  verdict: PASS
+  fixed:
+    REQ-001: >-
+      `consolidadaComVendas` (lib/utils/visitas-da-lp.ts): Paga sem ingressos →
+      carregando / sem_vendas (motivo novo no shared) / erro; motivo das visitas
+      ganha. Dashboard: Total e Funil com o mesmo `resultadoDoPeriodo` e
+      `estadoDaConsolidada`; o `?? 0` saiu da chamada do Funil.
+    REL-001: >-
+      `useUpdateStage` invalida ["visitas-da-lp", projectId, funnelId, stageId];
+      único escritor de ga4PageFilter na web (grep: ga4-stage-tab via
+      useUpdateStage; use-ga4/use-plausible só leem).
+  anti_hallucination:
+    - claim: "prefixo da invalidação casa com a chave do hook"
+      verified: "use-visitas-da-lp.ts queryKey [visitas-da-lp, projectId, funnelId, stageId, days, ate]; teste trava as duas strings"
+    - claim: "nenhum outro caminho grava ga4PageFilter"
+      verified: "grep em components/app/lib: só ga4-stage-tab.tsx (updateStage) e tipos"
+  mutations_dev:   # reproduzidas na entrega
+    - { mutant: "Funil sem estadoDaConsolidada", result: KILLED }
+    - { mutant: "tabela sem estadoDaConsolidada", result: KILLED }
+    - { mutant: "sem invalidação", result: KILLED }
+    - { mutant: "lib sem a guarda de vendas", result: KILLED }
+  mutations_qa:
+    - { mutant: "chave da invalidação fora de ordem", result: KILLED }
+    - { mutant: "sem o ramo sem_vendas (cai em carregando)", result: KILLED }
+    - { mutant: "temIngressos: !!salesData", result: KILLED }
+    - { mutant: "semDados: false no fio", result: KILLED }
+  checks:
+    typecheck_web: PASS
+    typecheck_api: PASS
+    tests_web: "193 arquivos / 2863 PASS"
+    tests_api_18108: "22/22 PASS"
+    lint: PASS  # next lint do dev nos arquivos do delta
+  coverage_after:
+    AC3: PASS
+    AC4: PASS
+    AC5: PASS
+    AC6: PASS
+  new_findings:
+    - id: REQ-002
+      severity: low
+      category: requirements
+      finding: >-
+        Pré-existente (18.91), fora do escopo: a Tx Conv. Mídia Paga do Funil usa
+        `ingressosNoPeriodo?.pagos ?? 0` → 0% na Paga sem ingressos. Anotado
+        pelo dev; decisão do @po.
+  open:
+    - "REL-002 (low, @devops): contrato 68; a 18.105 vira 69 se entrar depois"
+    - "T4: conferência no dg-pg06 depois do deploy (página já configurada pelo gestor)"
+
+recommended_action: >-
+  @devops: push e PR da branch feat/18.108-consolidada-plausible (3 commits +
+  este gate), respeitando REL-002 na ordem do contrato. Depois do deploy, T4 no
+  dg-pg06: Consolidada com número e o denominador igual ao card "Visitantes
+  únicos" do Plausible com o filtro da etapa.

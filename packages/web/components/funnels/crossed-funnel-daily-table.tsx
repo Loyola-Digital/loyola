@@ -2,7 +2,7 @@
 
 import {
   FORMULA_TX_CONV,
-  MENSAGEM_SEM_CONSOLIDADA,
+  mensagemDaConsolidada,
   type TxConvConsolidada,
 } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -262,13 +262,14 @@ function MovimentoDeGrupo({
 
 /**
  * Story 18.91: a Consolidada com "—" e o motivo no tooltip quando não há
- * visitas da LP. Erro nunca vira 0% nem some da tela (AC4).
+ * visitas da LP. Erro nunca vira 0% nem some da tela (AC4). Story 18.108: o
+ * tooltip mostra o `detalhe` (texto do Plausible, datas da janela) quando há.
  */
 function CelulaConsolidada({ taxa }: { taxa: TxConvConsolidada }) {
   return (
     <TableCell
       className={`text-right ${taxa.motivo ? "cursor-help text-muted-foreground" : ""}`}
-      title={taxa.motivo ? MENSAGEM_SEM_CONSOLIDADA[taxa.motivo] : undefined}
+      title={mensagemDaConsolidada(taxa)}
     >
       {fmtPercent(taxa.valor)}
     </TableCell>
