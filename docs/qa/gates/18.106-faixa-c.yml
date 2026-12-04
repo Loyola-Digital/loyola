@@ -1,7 +1,8 @@
 schema: 1
 story: "18.106"
 story_title: "Dados diários com a coluna Faixa C e rótulos Faixa A+B / C / D"
-gate: CONCERNS
+gate: PASS
+previous_gate: CONCERNS  # iteração 1 (TEST-001, TEST-002)
 status_reason: >-
   Código correto em todos os ACs: a faixa C entra na conta, `colunas` sai em
   toda resposta (inclusive `configurado: false` e `motivo`), a web decide só
@@ -16,7 +17,7 @@ reviewer: "Quinn (@qa)"
 updated: "2026-12-04"
 branch: feat/18.106-faixa-c
 commits: ["8f73fa5c"]
-iteration: 1
+iteration: 2
 coderabbit_status: SKIPPED  # CLI só WSL/Windows; ambiente macOS (prática desde 18.54)
 
 top_issues:
@@ -112,3 +113,23 @@ recommended_action: >-
   CONCERNS → Done. Recomendado ao @dev (minutos, opcional antes do push):
   TEST-001 e TEST-002. Depois, @devops: push da feat/18.106-faixa-c (leva o
   fechamento da 18.108, 86741462). T4 depois do deploy.
+
+recheck_2026-12-04_testes:
+  verdict: PASS
+  fixed:
+    TEST-001: >-
+      `faixas-compradores-18105` "(a)/(j) invariante": fixture A/C/D e soma
+      `ab + c + d` = pago + org + semTrack em todo dia. Reversão `C → null` → cai.
+    TEST-002: >-
+      `faixas-c-18106`: A→C conta como A e D→C como D (`c: 0`). Mutante QM2
+      ("C posterior sobrescreve") agora morto.
+  mutations:
+    - { mutant: "QM2 C posterior sobrescreve", result: KILLED }
+    - { mutant: "C → null (invariante da rota)", result: KILLED }
+  checks:
+    tests_story_api: "50/50"
+    typecheck_api: PASS
+  coverage_after:
+    AC7: PASS
+  open:
+    - "T4 no dg-pg06 depois do deploy do contrato 69"

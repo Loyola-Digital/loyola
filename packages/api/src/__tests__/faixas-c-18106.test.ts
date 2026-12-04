@@ -47,6 +47,16 @@ describe("Story 18.106 — (a) a faixa C conta em `c`", () => {
     expect(r.porDia).toEqual([{ dia: "2026-12-02", ab: 0, c: 1, d: 0 }]);
   });
 
+  it("a primeira resposta vence também ANTES da C (A→C conta como A; D→C como D) — TEST-002 do QA", () => {
+    // Reversão: deixar uma resposta C posterior sobrescrever a primeira → `c` vira 2.
+    const r = contarFaixasPorDia(
+      [resposta("ana@x.com", "A"), resposta("ana@x.com", "C"), resposta("davi@x.com", "D"), resposta("davi@x.com", "C")],
+      [lead("ana@x.com", "2026-12-02"), lead("davi@x.com", "2026-12-02")],
+      JANELA,
+    );
+    expect(r.porDia).toEqual([{ dia: "2026-12-02", ab: 1, c: 0, d: 1 }]);
+  });
+
   it("P-2: faixa fora de A–D (E, vazia, nula) não entra em nenhuma coluna", () => {
     expect(colunaDaFaixa("E")).toBeNull();
     expect(colunaDaFaixa("")).toBeNull();
