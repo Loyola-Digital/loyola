@@ -13,6 +13,9 @@ const venda = (chave: string, valorBruto = 100, dataVenda = HOJE): VendaDaPlanil
   produto: "Curso",
   valorBruto,
   dataVenda,
+  // Story 50.3: a leitura da etapa passou a trazer o utm_term da linha (a aba X1
+  // casa a venda por ele). O aviso de venda nova ignora o campo.
+  utmTerm: null,
 });
 
 describe("chaveDaVenda", () => {

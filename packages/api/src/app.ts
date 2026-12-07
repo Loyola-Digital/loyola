@@ -56,6 +56,7 @@ import publicSwipeFilesRoutes from "./routes/public-swipe-files.js";
 import publicLeadsRoutes from "./routes/public-leads.js";
 import metaAdsRoutes from "./routes/meta-ads.js";
 import whatsappAccountsRoutes from "./routes/whatsapp-accounts.js";
+import stageX1Routes from "./routes/stage-x1.js";
 import trafficAnalyticsRoutes from "./routes/traffic-analytics.js";
 import funnelRoutes from "./routes/funnels.js";
 import googleAdsRoutes from "./routes/google-ads.js";
@@ -262,6 +263,7 @@ export async function buildServer() {
   await app.register(publicLeadsRoutes);
   await app.register(metaAdsRoutes);
   await app.register(whatsappAccountsRoutes);
+  await app.register(stageX1Routes);
   await app.register(trafficAnalyticsRoutes);
   await app.register(funnelRoutes);
   await app.register(googleAdsRoutes);

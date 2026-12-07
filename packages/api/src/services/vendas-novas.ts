@@ -82,6 +82,7 @@ type SheetMapping = {
   valorLiquido?: string;
   dataVenda?: string;
   status?: string;
+  utm_term?: string;
 };
 
 export interface VendaDaPlanilha {
@@ -90,6 +91,37 @@ export interface VendaDaPlanilha {
   produto: string | null;
   valorBruto: number;
   dataVenda: string | null;
+  /**
+   * Story 50.3 — o `utm_term` da própria linha de venda, que é como o disparo de
+   * X1 reivindica a compra (`utils/disparos-de-x1.ts`). `null` quando a planilha
+   * não tem a coluna. O aviso de venda nova ignora este campo.
+   */
+  utmTerm: string | null;
+}
+
+/**
+ * O índice da coluna de `utm_term` na planilha de venda.
+ *
+ * O `utm_term` NÃO está no `columnMapping` das planilhas de venda antigas, então
+ * há duas chances: o mapeamento, quando existe, e o cabeçalho pelos aliases
+ * abaixo. Era uma função privada do `sales-daily-sync`; virou exportada aqui
+ * quando a aba X1 passou a precisar da MESMA coluna — duas cópias da regra
+ * acabariam divergindo, e a divergência apareceria como venda que o painel
+ * mostra e a aba não.
+ */
+export function colunaDoTermo(headers: string[], mapeada?: string): number {
+  if (mapeada) {
+    const i = headers.indexOf(mapeada);
+    if (i >= 0) return i;
+  }
+  const norm = (s: string) =>
+    s.toLowerCase().trim().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const H = headers.map(norm);
+  for (const m of ["utm_term", "utm term", "t=", "termo"]) {
+    const i = H.findIndex((h) => h === m || h.includes(m));
+    if (i >= 0) return i;
+  }
+  return -1;
 }
 
 /**
@@ -138,6 +170,7 @@ export async function lerVendasDaEtapa(
     const brutoIdx = col(mapping.valorBruto);
     const statusIdx = col(mapping.status);
     const dataIdx = col(mapping.dataVenda);
+    const termoIdx = colunaDoTermo(data.headers, mapping.utm_term);
     if (emailIdx === -1 && txIdx === -1) continue; // sem identificador algum
 
     for (const row of data.rows) {
@@ -159,7 +192,8 @@ export async function lerVendasDaEtapa(
       // o dedup é por etapa, não por planilha.
       if (vistas.has(chave)) continue;
       vistas.add(chave);
-      vendas.push({ chave, produto, valorBruto, dataVenda });
+      const utmTerm = termoIdx >= 0 ? (row[termoIdx] ?? "").trim() || null : null;
+      vendas.push({ chave, produto, valorBruto, dataVenda, utmTerm });
     }
   }
   return vendas;
