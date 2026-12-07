@@ -29,6 +29,8 @@ const columnMappingSchema = z
     value: z.string().optional(),
     // Story 18.17: coluna da faixa de scoring (A/B/C/D)
     faixa: z.string().optional(),
+    // A página que captou o lead (slug ou URL), escrita pelo formulário.
+    pagina: z.string().optional(),
     utm_source: z.string().optional(),
     utm_medium: z.string().optional(),
     utm_campaign: z.string().optional(),
@@ -364,6 +366,8 @@ export default fp(async function funnelSpreadsheetsRoutes(fastify) {
           "date",
           "status",
           "value",
+          "faixa",
+          "pagina",
           "utm_source",
           "utm_medium",
           "utm_campaign",

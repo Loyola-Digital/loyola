@@ -1749,6 +1749,14 @@ export const funnelSpreadsheets = pgTable(
       productName?: string;
       /** Story 18.17: faixa de lead scoring (A/B/C/D) */
       faixa?: string;
+      /**
+       * A página que captou o lead, como a planilha escreve (slug ou URL).
+       *
+       * Não é um utm: quem preenche é o formulário da página, então ela
+       * responde "qual LP trouxe este lead" inclusive quando o lead chega sem
+       * utm — o caminho que o `utm_content` → anúncio → LP não cobre.
+       */
+      pagina?: string;
       utm_source?: string;
       utm_medium?: string;
       utm_campaign?: string;
