@@ -36,6 +36,7 @@ import type { DadosComprovante } from "@/lib/hooks/use-receipt-extract";
 import { DayRangePicker } from "@/components/ui/day-range-picker";
 import { GroupsSpreadsheetCard } from "@/components/funnels/groups-spreadsheet-card";
 import { SwitchyLinksTab } from "@/components/funnels/switchy-links-tab";
+import { X1DisparosTable } from "@/components/funnels/x1-disparos-table";
 import { SwitchyFunnelSection } from "@/components/funnels/switchy-funnel-section";
 import { LeadScoringTab } from "@/components/funnels/lead-scoring-tab";
 import { OrganicMediaTab } from "@/components/funnels/organic-media-tab";
@@ -915,6 +916,11 @@ export default function StagePage() {
             <div className="border-t border-border/30" />
             <GroupsSpreadsheetCard projectId={params.id} funnelId={params.funnelId} />
           </div>
+        </TabsContent>
+
+        {/* Story 50.3 — o WhatsApp pago, ao lado dos outros canais pagos. */}
+        <TabsContent value="x1" className="mt-6">
+          <X1DisparosTable funnelId={params.funnelId} stageId={params.stageId} />
         </TabsContent>
 
         <TabsContent value="switchy-links" className="mt-6">

@@ -3,6 +3,7 @@ import { ehCaptacaoPaga, ehEtapaDeCaptacao } from "../utils/stage-types.js";
 import type { Database } from "../db/client.js";
 import { stageSalesSpreadsheets, manualSales, funnelStages, funnels, funnelSpreadsheets, publicMetricsCache } from "../db/schema.js";
 import { readSheetData } from "./google-sheets.js";
+import { colunaDoTermo } from "./vendas-novas.js";
 import { classifyOrigem, classifyCanal, type Origem, type Canal } from "../utils/lead-origin.js";
 import { classifyRefundStatus, isRefundBucket } from "./sales-status.js";
 import { juntarPorComprador } from "../utils/comprador.js";
@@ -67,16 +68,10 @@ function ymd(d: Date): string {
 }
 
 // Resumão v4 #3: utm_term não está no columnMapping das planilhas de venda —
-// detecção por matcher no cabeçalho (mesmos aliases do survey).
-function findTermHeader(headers: string[]): number {
-  const norm = (s: string) => s.toLowerCase().trim().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const H = headers.map(norm);
-  for (const m of ["utm_term", "utm term", "t=", "termo"]) {
-    const i = H.findIndex((h) => h === m || h.includes(m));
-    if (i >= 0) return i;
-  }
-  return -1;
-}
+// detecção por matcher no cabeçalho (mesmos aliases do survey). A regra mora em
+// `colunaDoTermo` (`vendas-novas.ts`) desde a Story 50.3, porque a aba X1 lê a
+// MESMA coluna e duas cópias divergiriam em silêncio.
+const findTermHeader = (headers: string[]): number => colunaDoTermo(headers);
 function classifyTemperaturaVenda(termRaw: string | null): "hot" | "cold" | null {
   const t = (termRaw ?? "").toLowerCase();
   if (t.includes("hot") || t.includes("quente")) return "hot";

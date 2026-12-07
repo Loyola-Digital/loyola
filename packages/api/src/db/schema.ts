@@ -648,6 +648,64 @@ export const metaAdsAccountProjects = pgTable(
 );
 
 // ============================================================
+// CONTAS DE WHATSAPP (EPIC-50 — Story 50.1)
+// ============================================================
+// A credencial da conta de WhatsApp (WABA), de onde saem os disparos de X1.
+//
+// PRÓPRIA, e não uma coluna em `meta_ads_accounts`: o token do WhatsApp não tem
+// `ads_read` e o de anúncios não tem `whatsapp_business_management` — escopo de
+// token é congelado no nascimento, então são dois tokens por força da Meta.
+// Também é proteção: apagar uma linha de `meta_ads_accounts` anula o vínculo
+// Meta de todo funil e etapa (ON DELETE SET NULL). Nada referencia esta tabela.
+
+export const whatsappAccounts = pgTable(
+  "whatsapp_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    accountName: varchar("account_name", { length: 100 }).notNull(),
+    /**
+     * DIGITADO, nunca descoberto: `/me/assigned_whatsapp_business_accounts`
+     * devolve `{"data":[]}` mesmo com o ativo atribuído, porque a conta vive em
+     * outra BM. Bater no id direto funciona.
+     */
+    wabaId: varchar("waba_id", { length: 50 }).notNull(),
+    accessTokenEncrypted: text("access_token_encrypted").notNull(),
+    accessTokenIv: text("access_token_iv").notNull(),
+    /** O `template_analytics` devolve custo sem dizer a moeda. */
+    currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_whatsapp_waba_id").on(table.wabaId),
+    index("idx_whatsapp_accounts_created_by").on(table.createdBy),
+  ],
+);
+
+export const whatsappAccountProjects = pgTable(
+  "whatsapp_account_projects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => whatsappAccounts.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("uq_whatsapp_account_project").on(table.accountId, table.projectId),
+    index("idx_whatsapp_account_projects_account").on(table.accountId),
+    index("idx_whatsapp_account_projects_project").on(table.projectId),
+  ],
+);
+
+// ============================================================
 // GOOGLE ADS TABLES (EPIC-12)
 // ============================================================
 

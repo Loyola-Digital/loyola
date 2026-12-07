@@ -120,6 +120,31 @@ export async function fetchSwitchyLinks(
 }
 
 /**
+ * Story 50.2 — os links de uma lista de ids, numa consulta só.
+ *
+ * O `fetchSwitchyLinks` acima não serve: sem `folderId` ele limita a 100 e
+ * ordena por clique, e os botões dos modelos de WhatsApp apontam para links
+ * espalhados por pastas. Aqui a resolução é por id exato.
+ *
+ * Pede só `id domain url` de propósito: `url` é o DESTINO (de onde sai o utm), e
+ * o `clicks` do Switchy conta clique no LINK, enquanto a tabela de X1 mostra o
+ * clique no BOTÃO que a Meta reporta. Trazer os dois seria exibir duas verdades
+ * na mesma linha.
+ */
+export async function fetchSwitchyLinksPorIds(
+  token: string,
+  ids: string[],
+): Promise<Pick<SwitchyLink, "id" | "domain" | "url">[]> {
+  if (ids.length === 0) return [];
+  const lista = ids.map((id) => JSON.stringify(id)).join(", ");
+  const data = await graphql<{ links: Pick<SwitchyLink, "id" | "domain" | "url">[] }>(
+    token,
+    `{ links(where: { id: { _in: [${lista}] } }) { id domain url } }`,
+  );
+  return data.links;
+}
+
+/**
  * Lista os pixels cadastrados na conta Switchy (conta GLOBAL — 1 token).
  * Switchy NÃO herda pixel de folder/workspace: o campo pixels[] é por-link,
  * então o gerador busca esta lista e o usuário seleciona quais anexar no

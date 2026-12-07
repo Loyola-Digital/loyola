@@ -45,14 +45,27 @@ const grupo = (ctx: ContextoDeAbas, id: string) => {
 };
 
 describe("montarMenuDeAbas — estrutura", () => {
-  it("entrega cinco grupos de primeiro nível na etapa paga de lançamento", () => {
+  it("entrega seis grupos de primeiro nível na etapa paga de lançamento", () => {
     expect(idsDe(LANCAMENTO_CAPTACAO_PAGA)).toEqual([
       "meta-ads",
       "youtube-ads",
+      "x1",
       "dados",
       "inacio",
       "relatorios",
     ]);
+  });
+
+  // Story 50.3 — o X1 é canal, como Meta Ads e YouTube Ads: primeiro nível, sem
+  // filho, e em toda etapa (o disparo não depende de tipo de funil).
+  it("X1 é aba de primeiro nível em toda etapa", () => {
+    const x1 = grupo(LANCAMENTO_CAPTACAO_PAGA, "x1");
+    expect(x1.proprio?.value).toBe("x1");
+    expect(x1.filhos).toEqual([]);
+  });
+
+  it("X1 sobrevive à etapa sem Inácio", () => {
+    expect(idsDe(FORA_DA_CADEIA)).toContain("x1");
   });
 
   it("agrupa as oito fontes de dados em Dados, na ordem de antes", () => {
@@ -152,7 +165,13 @@ describe("montarMenuDeAbas — elegibilidade (AC1/AC4)", () => {
   it("grupo sem conteúdo próprio e sem filhos some; com conteúdo próprio permanece", () => {
     const semCadeia = montarMenuDeAbas(FORA_DA_CADEIA);
     // "dados" nunca fica vazio, então continua; "inacio" some.
-    expect(semCadeia.map((g) => g.id)).toEqual(["meta-ads", "youtube-ads", "dados", "relatorios"]);
+    expect(semCadeia.map((g) => g.id)).toEqual([
+      "meta-ads",
+      "youtube-ads",
+      "x1",
+      "dados",
+      "relatorios",
+    ]);
   });
 });
 
@@ -251,6 +270,7 @@ describe("contrato de URL (AC2)", () => {
     expect(todos).toEqual([
       "meta-ads",
       "youtube-ads",
+      "x1",
       "analise-mvp",
       "surveys",
       "spreadsheets",

@@ -41,6 +41,7 @@ import {
   type MetaAdsAccount,
 } from "@/lib/hooks/use-meta-ads";
 import { useProjects } from "@/lib/hooks/use-projects";
+import { ContasDeWhatsapp } from "@/components/settings/contas-de-whatsapp";
 
 export default function TrafficSettingsPage() {
   const { data: accounts, isLoading } = useMetaAdsAccounts();
@@ -284,6 +285,9 @@ export default function TrafficSettingsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Story 50.1 — a conta de WhatsApp de onde saem os disparos de X1. */}
+      <ContasDeWhatsapp />
     </div>
   );
 }

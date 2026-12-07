@@ -25,6 +25,7 @@ import {
   GitBranch,
   Link2,
   Mail,
+  MessageCircle,
   Sparkles,
   Star,
   Table as TableIcon,
@@ -106,6 +107,20 @@ const META_ADS_TESTE: ItemDeAba = {
   label: "Meta Ads TESTE",
   icon: FlaskConical,
   iconClassName: "text-cyan-400",
+};
+
+/**
+ * Story 50.3 — o disparo de X1 (WhatsApp pago).
+ *
+ * Primeiro nível, ao lado de Meta Ads e YouTube Ads, porque é a mesma coisa que
+ * eles: um canal que custa dinheiro e tem dashboard próprio. Não é filha de
+ * Dados — ali moram FONTES, e o X1 é um canal.
+ */
+const X1: ItemDeAba = {
+  value: "x1",
+  label: "X1",
+  icon: MessageCircle,
+  iconClassName: "text-green-600",
 };
 
 const YOUTUBE_ADS: ItemDeAba = {
@@ -204,6 +219,14 @@ export function montarMenuDeAbas(ctx: ContextoDeAbas): GrupoDeAbas[] {
       icon: YOUTUBE_ADS.icon,
       iconClassName: YOUTUBE_ADS.iconClassName,
       proprio: YOUTUBE_ADS,
+      filhos: [],
+    },
+    {
+      id: "x1",
+      label: X1.label,
+      icon: X1.icon,
+      iconClassName: X1.iconClassName,
+      proprio: X1,
       filhos: [],
     },
     {
