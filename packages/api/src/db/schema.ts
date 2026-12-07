@@ -706,6 +706,58 @@ export const whatsappAccountProjects = pgTable(
 );
 
 // ============================================================
+// CONEXÕES DE POSTHOG (EPIC-51 — Story 51.1)
+// ============================================================
+// A credencial do PostHog, preenchida pela tela de Ajustes — não por variável
+// de ambiente. Mesmo molde de `meta_ads_accounts` e `whatsapp_accounts`, e pelo
+// mesmo motivo: a chave é por EMPRESA, e quem administra o painel troca a chave
+// sem precisar de deploy.
+
+export const posthogConnections = pgTable(
+  "posthog_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    connectionName: varchar("connection_name", { length: 100 }).notNull(),
+    /** Só PostHog Cloud ou subdomínio `.posthog.com` — validado na API, para a
+     * credencial não virar um proxy para endereço interno. */
+    host: varchar("host", { length: 255 }).notNull().default("https://us.posthog.com"),
+    /** O id numérico do projeto no PostHog (ex.: `388531`), como texto. */
+    projectId: varchar("project_id", { length: 50 }).notNull(),
+    apiKeyEncrypted: text("api_key_encrypted").notNull(),
+    apiKeyIv: text("api_key_iv").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_posthog_host_project").on(table.host, table.projectId),
+    index("idx_posthog_connections_created_by").on(table.createdBy),
+  ],
+);
+
+export const posthogConnectionProjects = pgTable(
+  "posthog_connection_projects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    connectionId: uuid("connection_id")
+      .notNull()
+      .references(() => posthogConnections.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("uq_posthog_connection_project").on(table.connectionId, table.projectId),
+    index("idx_posthog_connection_projects_connection").on(table.connectionId),
+    index("idx_posthog_connection_projects_project").on(table.projectId),
+  ],
+);
+
+// ============================================================
 // GOOGLE ADS TABLES (EPIC-12)
 // ============================================================
 

@@ -66,6 +66,7 @@ import {
 import { LyrioDetailTable } from "./lyrio-detail-table";
 import { LyrioJornadaPorCanal } from "./lyrio-jornada-por-canal";
 import { LyrioDadosDiarios } from "./lyrio-dados-diarios";
+import { LyrioFunilDoApp } from "./lyrio-funil-do-app";
 import {
   avisoDeConflito,
   declaracaoDeCobertura,
@@ -858,6 +859,11 @@ export function LyrioStageView({ projectId, funnelId, funnelName, stage }: Lyrio
           onConfigure={() => setSettingsOpen(true)}
         />
       </section>
+
+      {/* Story 51.2 — o funil do app, do PostHog. DEPOIS do RevenueCat de
+          propósito: o RevenueCat é a verdade do dinheiro, e este bloco é o topo
+          do funil, que ele não enxerga. Segue o seletor de dias do cabeçalho. */}
+      <LyrioFunilDoApp funnelId={funnelId} stageId={stage.id} days={days} />
     </div>
     </TooltipProvider>
   );
