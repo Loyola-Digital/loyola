@@ -30,6 +30,15 @@ export interface ColumnMapping {
   value?: string;
   /** Story 18.17: coluna da planilha com a faixa de scoring (A/B/C/D) */
   faixa?: string;
+  /**
+   * A página que captou o lead, como a própria planilha escreve — na captação
+   * do fzm4 são slugs do teste de LP (`fzm4dez26-captura-a/b/c`).
+   *
+   * No mapeamento aparece junto dos UTMs, por ser origem do lead, mas não é
+   * um utm: quem preenche é o formulário da página, não o link do anúncio — e
+   * por isso ela sobrevive ao lead que chega sem utm nenhum.
+   */
+  pagina?: string;
   utm_source?: string;
   utm_medium?: string;
   utm_campaign?: string;

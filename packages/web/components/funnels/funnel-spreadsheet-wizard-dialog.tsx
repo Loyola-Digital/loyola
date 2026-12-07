@@ -37,6 +37,9 @@ export const FUNNEL_MAPPING_FIELDS: Array<{
   // Story 18.17: faixa de lead scoring (A/B/C/D)
   { key: "faixa", label: "Faixa (A/B/C/D)", group: "transactional" },
   // UTMs
+  // A página que captou o lead (slug ou URL). No grupo de origem junto dos
+  // utms, mas não é um utm: vem do formulário da página, não do link.
+  { key: "pagina", label: "Página (LP)", group: "utm" },
   { key: "utm_source", label: "UTM Source", group: "utm" },
   { key: "utm_medium", label: "UTM Medium", group: "utm" },
   { key: "utm_campaign", label: "UTM Campaign", group: "utm" },
@@ -441,7 +444,7 @@ export function MappingFieldsGroups({
     <div className="space-y-4">
       <FieldGroup title="Contato" fields={contact} mapping={mapping} columns={columns} onChange={onChange} />
       <FieldGroup title="Transacional" fields={transactional} mapping={mapping} columns={columns} onChange={onChange} />
-      <FieldGroup title="UTMs" fields={utm} mapping={mapping} columns={columns} onChange={onChange} />
+      <FieldGroup title="UTMs e página" fields={utm} mapping={mapping} columns={columns} onChange={onChange} />
     </div>
   );
 }
