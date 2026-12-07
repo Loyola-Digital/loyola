@@ -17,6 +17,10 @@
  * e o sistema não usa: o envio continua onde está.
  */
 
+import { eq } from "drizzle-orm";
+import type { Database } from "../db/client.js";
+import { whatsappAccountProjects, whatsappAccounts } from "../db/schema.js";
+import { decrypt } from "./encryption.js";
 import { botaoDeUrlDoModelo, type BotaoDoModelo } from "../utils/utm-do-disparo.js";
 import {
   normalizarAnalitico,
@@ -171,4 +175,37 @@ export async function analiticoDeModelos(
   }
 
   return total;
+}
+
+/**
+ * A conta de WhatsApp vinculada ao projeto, com o token já decifrado.
+ *
+ * Mesmo molde de `getMetaAccountForProject` (`services/traffic-analytics.ts`):
+ * uma conta por projeto (`.limit(1)`). Se um dia um projeto tiver duas contas de
+ * WhatsApp, isto precisa virar lista — hoje nenhum tem.
+ */
+export async function contaDeWhatsappDoProjeto(
+  db: Database,
+  projectId: string,
+): Promise<{ id: string; wabaId: string; token: string; moeda: string } | null> {
+  const [vinculo] = await db
+    .select({ accountId: whatsappAccountProjects.accountId })
+    .from(whatsappAccountProjects)
+    .where(eq(whatsappAccountProjects.projectId, projectId))
+    .limit(1);
+  if (!vinculo) return null;
+
+  const [conta] = await db
+    .select()
+    .from(whatsappAccounts)
+    .where(eq(whatsappAccounts.id, vinculo.accountId))
+    .limit(1);
+  if (!conta || !conta.isActive) return null;
+
+  return {
+    id: conta.id,
+    wabaId: conta.wabaId,
+    token: decrypt(conta.accessTokenEncrypted, conta.accessTokenIv),
+    moeda: conta.currency,
+  };
 }
