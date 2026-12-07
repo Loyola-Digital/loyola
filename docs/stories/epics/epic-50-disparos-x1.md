@@ -1,6 +1,7 @@
 # EPIC 50 — Disparos de X1: o WhatsApp pago dentro do funil
 
-**Status:** Draft — aguardando aprovação do desenho pelo Lucas. Nada implementado.
+**Status:** Entregue em 07/12/2026 (PR #1115, migration 0192 aplicada). Falta só
+cadastrar a credencial em Ajustes → Tráfego — ver Pré-condições.
 **Origem:** pedido do Lucas em 2026-12-03: "levar pro Loyola X todos os disparos de X1 que saí, com quantos foi enviado, custo, quantos clicou, até quantos comprou por ele, o nome do disparo — vai bater com o utm_term na compra".
 **Owner:** @sm (stories) → @po (validação) → @dev (implementação) → @qa (gate)
 **Onde na UI:** aba nova **X1** dentro de cada etapa do funil, ao lado de Criativos (decisão do Lucas em 2026-12-03).
@@ -105,8 +106,8 @@ linhas.
 
 | # | O que | Quem | Estado |
 |---|---|---|---|
-| P1 | Token de WhatsApp guardado no Loyola X como credencial própria (ele não tem `ads_read`; não substitui o token de anúncios do DG) | @dev na 50.1 | aberta |
-| P2 | Câmbio USD→BRL: campo único nos Ajustes do projeto. Preenchido, aparecem "Custo (R$)" e custo por venda; vazio, a tabela fica em US$ e as colunas mistas não aparecem | decisão do Lucas | aberta |
+| P1 | Token de WhatsApp guardado no Loyola X como credencial própria (ele não tem `ads_read`; não substitui o token de anúncios do DG) | @dev na 50.1 | **feita** — tabela `whatsapp_accounts` + tela; a conta ainda precisa ser cadastrada pelo Lucas |
+| P2 | Câmbio USD→BRL: campo único nos Ajustes do projeto | decisão do Lucas | **não feita, por decisão** — a tabela saiu em US$, com custo por venda em US$ e faturamento em R$, rotulados e sem soma entre moedas |
 | P3 | O token atual passou pelo chat em 2026-12-03 — gerar outro e aposentar esse depois que a 50.1 estiver no ar | Lucas | aberta |
 
 ## Stories
