@@ -37,12 +37,17 @@ import {
 } from "../services/analytics-cache.js";
 import { businessToday } from "../utils/sale-date.js";
 import {
+  caminhoDaLpKey,
+  decidirFonteDasPaginas,
   decidirFonteDasVisitas,
   porDiaNaJanela,
+  type PaginasDaLp,
   type RespostaVisitasDaLp,
+  type VisitasDaPagina,
 } from "../utils/visitas-da-lp.js";
 import {
   visitantesDaLp,
+  visitantesPorPagina,
   listarSites,
   listarSitesPorSessao,
   montarDashboardCompleto,
@@ -69,6 +74,20 @@ const visitasQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+  /**
+   * Story 18.110: as `lpKey` (host/caminho) das linhas da tabela de testes,
+   * repetidas (`paginas=a&paginas=b`). Presente (mesmo vazio) = a resposta
+   * traz o bloco `paginas`.
+   */
+  paginas: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((v) =>
+      v === undefined
+        ? undefined
+        : [...new Set((Array.isArray(v) ? v : [v]).map((p) => p.trim()).filter(Boolean))],
+    )
+    .pipe(z.array(z.string().max(2048)).max(100).optional()),
 });
 
 const configSchema = z.object({
@@ -501,6 +520,92 @@ export default fp(async function plausibleRoutes(fastify) {
   });
 
   /**
+   * Story 18.110 — os visitantes de cada LP da tabela "Desempenho de Testes de
+   * LPs" e do conjunto delas, na janela da tabela.
+   *
+   * Mesma fonte da 18.108 (Plausible; só GA4 → `ga4_pendente`), mas sem o
+   * filtro da etapa: cada LP é o próprio caminho, casado EXATO (AC2). LP em
+   * outro domínio → `fora_do_site` e fica fora das consultas. O cache (10 min)
+   * vai na chave da etapa + janela + site + conjunto ORDENADO dos caminhos, e
+   * só no sucesso das duas consultas (regra da 18.90).
+   */
+  async function paginasDaTabela(a: {
+    projectId: string;
+    stageId: string;
+    desde: string;
+    ate: string;
+    lpKeys: string[];
+    site: string | null;
+    creds: PlausibleCreds | null;
+    temGa4: boolean;
+    log: { warn: (obj: object, msg: string) => void };
+  }): Promise<PaginasDaLp> {
+    const fonte = decidirFonteDasPaginas({
+      temSitePlausible: !!a.site,
+      temInstanciaPlausible: !!a.creds,
+      temGa4: a.temGa4,
+    });
+    if (fonte.tipo === "motivo") {
+      return {
+        site: a.site,
+        motivo: fonte.motivo,
+        ...(fonte.erro ? { erro: fonte.erro } : {}),
+        porPagina: [],
+        conjunto: null,
+      };
+    }
+    const site = a.site!;
+    const decididas = a.lpKeys.map((lpKey) => ({ lpKey, c: caminhoDaLpKey(lpKey, site) }));
+    const caminhos = [
+      ...new Set(decididas.flatMap((d) => (d.c.tipo === "ok" ? [d.c.caminho] : []))),
+    ].sort();
+    const montar = (porCaminho: ReadonlyMap<string, number>): VisitasDaPagina[] =>
+      decididas.flatMap(({ lpKey, c }): VisitasDaPagina[] => {
+        if (c.tipo !== "ok") return [{ lpKey, motivo: "fora_do_site", host: c.host }];
+        // Caminho que a v1 não conta exato: a LP sai da lista, e a web mostra "—"
+        // com `erro` ("não trouxe esta LP"). Um 0 aqui seria número inventado.
+        const visitantes = porCaminho.get(c.caminho);
+        return visitantes === undefined ? [] : [{ lpKey, caminho: c.caminho, visitantes }];
+      });
+    // Nenhum caminho do site: não há o que consultar (nem conjunto).
+    if (caminhos.length === 0) return { site, porPagina: montar(new Map()), conjunto: null };
+
+    const chave = `${a.projectId}:visitas-pagina:${a.stageId}:${a.desde}:${a.ate}:${site}:${caminhos.join("\n")}`;
+    const emCache = lerCacheAnalytics(chave) as
+      | { porCaminho: [string, number][]; conjunto: number }
+      | undefined;
+    if (emCache) {
+      return { site, porPagina: montar(new Map(emCache.porCaminho)), conjunto: emCache.conjunto };
+    }
+    try {
+      const v = await visitantesPorPagina(a.creds!, site, a.desde, a.ate, caminhos);
+      if (typeof v.conjunto === "number") {
+        gravarCacheAnalytics(chave, { porCaminho: [...v.porCaminho], conjunto: v.conjunto });
+        return { site, porPagina: montar(v.porCaminho), conjunto: v.conjunto };
+      }
+      // AC4: o conjunto falhou e as linhas ficam com o número; nada no cache.
+      return {
+        site,
+        porPagina: montar(v.porCaminho),
+        conjunto: null,
+        erroConjunto: `Não foi possível contar o conjunto das LPs: ${v.conjunto.erro}`,
+      };
+    } catch (err) {
+      a.log.warn({ err, stageId: a.stageId }, "[plausible] visitas por página falhou");
+      return {
+        site,
+        motivo: "erro",
+        erro:
+          err instanceof Error
+            ? `O Plausible recusou a consulta das visitas por LP: ${err.message}`
+            : "Erro ao consultar o Plausible.",
+        porPagina: [],
+        conjunto: null,
+      };
+    }
+  }
+
+  /**
    * Story 18.108 — visitantes da LP por dia e do período, para a Tx Conv.
    * Consolidada da Dados diários e do Funil de Conversão do lançamento.
    *
@@ -555,15 +660,37 @@ export default fp(async function plausibleRoutes(fastify) {
         temGa4: !!ga4,
         filtro: stage.filtro,
       });
+
+      // Story 18.110: o bloco das LPs da tabela de testes sai junto, só quando
+      // pedido — a Dados diários continua recebendo a mesma resposta de antes.
+      const lpKeys = query.data.paginas;
+      const comPaginas = async (corpo: RespostaVisitasDaLp): Promise<RespostaVisitasDaLp> =>
+        lpKeys === undefined
+          ? corpo
+          : {
+              ...corpo,
+              paginas: await paginasDaTabela({
+                projectId,
+                stageId,
+                desde,
+                ate,
+                lpKeys,
+                site: site?.siteId ?? null,
+                creds,
+                temGa4: !!ga4,
+                log: request.log,
+              }),
+            };
+
       if (fonte.tipo === "motivo") {
-        return { ...base, motivo: fonte.motivo, ...(fonte.erro ? { erro: fonte.erro } : {}) };
+        return comPaginas({ ...base, motivo: fonte.motivo, ...(fonte.erro ? { erro: fonte.erro } : {}) });
       }
 
       // O filtro entra na chave: trocar a página da etapa não pode servir o
       // número da página antiga. O prefixo do projeto mantém a invalidação.
       const chave = `${projectId}:visitas-lp:${stageId}:${desde}:${ate}:${fonte.filtro}:${site!.siteId}`;
       const emCache = lerCacheAnalytics(chave) as RespostaVisitasDaLp | undefined;
-      if (emCache) return emCache;
+      if (emCache) return comPaginas(emCache);
 
       try {
         const visitas = await visitantesDaLp(creds!, site!.siteId, desde, ate, fonte.filtro);
@@ -574,11 +701,11 @@ export default fp(async function plausibleRoutes(fastify) {
           periodo: visitas.periodo,
         };
         gravarCacheAnalytics(chave, resposta);
-        return resposta;
+        return comPaginas(resposta);
       } catch (err) {
         // Erro não entra no cache (regra da 18.90): a próxima abertura tenta de novo.
         request.log.warn({ err, stageId }, "[plausible] visitas-da-lp falhou");
-        return {
+        return comPaginas({
           ...base,
           fonte: "plausible" as const,
           motivo: "erro" as const,
@@ -586,7 +713,7 @@ export default fp(async function plausibleRoutes(fastify) {
             err instanceof Error
               ? `O Plausible recusou a consulta das visitas da LP: ${err.message}`
               : "Erro ao consultar o Plausible.",
-        };
+        });
       }
     },
   );

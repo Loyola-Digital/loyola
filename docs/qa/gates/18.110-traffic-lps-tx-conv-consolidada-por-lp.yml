@@ -1,0 +1,193 @@
+schema: 1
+story: '18.110'
+story_title: 'Tx Conv. Consolidada por LP — visitas de cada LP pelo Plausible na tabela "Desempenho de Testes de LPs"'
+gate: PASS
+status_reason: >-
+  Re-review do QA fix 1 (d2f574f0..75b81e6e). REL-001, SEC-001, TEST-001 e TEST-002 fechados. O conjunto que cai por
+  timeout ou rede só tira o número do Total, na v2 e na v1. Na v1, caminho com sintaxe de filtro não é enviado. Os seis
+  mutantes que sobreviviam (Q2, Q4, Q5, WQ2, WQ3 e WQ4) agora caem. Restam só itens low: um teste (TEST-003), duas
+  decisões do @po e a conferência depois do deploy.
+reviewer: 'Quinn'
+updated: '2026-12-09T18:20:00Z'
+pr: null
+branch: 'feat/18.110-consolidada-por-lp (sobre abf1a824 = 18.107, já no origin/main fcd895be, PR #1118)'
+commits: ['afef8073', '4cb6ba15', 'a26aba67', 'f3a4baa0', '75b81e6e']
+coderabbit_status: 'SKIPPED (a CLI só roda em WSL/Windows; ambiente macOS, prática desde a 18.54)'
+
+checks:
+  code_review: >-
+    PASS. O casamento é exato nos dois lados. Na API, o filtro `is` (v2) leva só as grafias com e sem barra final, e
+    `visitantesDosCaminhos` lê o mapa por essas grafias. Na web, a linha lê `porLpKey.get(lpKey)` com o `lpKey`
+    que a API devolve. O `caminhoDaLpKey` tira host, query, fragmento e barra final, e um host diferente do site
+    vira `fora_do_site`. A linha e o Total usam `txConvConsolidada`, a fórmula única da 18.91. O `taxaAntiga` (aba
+    Meta Ads TESTE) não mostra a coluna, então essa tela não mudou.
+  unit_tests: >-
+    PASS. São 48 testes na API e 41 na web (30 da regra e do fio, 11 da tabela e do hook renderizados). Os seis mutantes
+    do primeiro gate caem. Um mutante novo sobrevive, sem número errado na tela (TEST-003, low).
+  acceptance_criteria: >-
+    PASS. AC1 a AC10 atendidos. O AC4 agora vale também para timeout e rede. O desvio da Paga sem atribuição ("—" com
+    `sem_vendas`, não 0%) está certo: é o que o AC7 pede, e a coluna "Ing. Únicos" também mostra "—" nesse caso
+    (18.104). T4 fica para depois do deploy.
+  no_regressions: >-
+    PASS. API inteira rodada pelo QA no re-review: 5801/5811, com as mesmas 10 falhas, nome por nome, da rodada do
+    primeiro gate (funnel-stages-lead-inputs 3, instagram-routes 1, instagram 1, projects 3, schema 2). Web: 111/111 nos
+    6 arquivos afetados. A suíte inteira da web não foi repetida, porque o fix não muda código de produção dela: o
+    2966/2966 é do @dev, e o QA rodou 2963/2963 no primeiro gate. Typecheck limpo em shared, api e web. Lint sem erro.
+  performance: >-
+    PASS. Uma abertura da tabela faz 2 consultas novas ao Plausible (breakdown e conjunto), com cache de 10 min na
+    chave etapa+janela+site+caminhos ordenados. Com Hot/Cold ou Vídeo/Estático ligado, a web não consulta.
+    Não há `refetchInterval`.
+  security: >-
+    PASS. A rota exige acesso ao projeto e o `site_id` vem do banco, nunca do cliente. O pedido aceita no máximo 100 LPs
+    de 2048 caracteres, agora com teste. Na v2, o `is` é literal. Na v1, caminho com sintaxe de filtro não é enviado
+    (SEC-001 fechado). A resposta leva só contagens.
+  documentation: 'PASS. T0, AUTO-DECISIONs, File List e mutações registrados. O @dev anotou os 4 arquivos não confirmados por ENOSPC, e todos passam.'
+  api_contract: >-
+    PASS. `visitas-da-lp` ganhou `?paginas=` e o bloco `paginas` no topo. `API_CONTRACT_VERSION` foi de 70 para 71 com a
+    linha de histórico, e a origin/main (fcd895be, conferida com fetch) está em 70. Sem `?paginas=` a resposta não
+    muda (o `toEqual` da 18.108 não foi tocado e passa). A web nova com a API antiga mostra o aviso "API atrás",
+    decidido pela ausência do bloco no topo, inclusive com lista vazia. O QA fix não muda campo nem tipo: na v1, uma LP
+    pode faltar em `porPagina`, e a web desta story já mostra "—" com `erro` nesse caso. O 71 continua valendo, porque
+    ainda não foi para o `main`.
+
+t0_recheck_by_qa:
+  note: >-
+    Sessão do banco com `default_transaction_read_only=on` e só GET no Plausible (v1, `/api/v1/stats/*`), na mesma
+    janela do @dev (2026-09-11 a 2026-12-09). Script temporário apagado.
+  results:
+    - 'Site do projeto: lps.danilogato.com.br. Etapa paid, ga4_page_filter dg-pg06-captura.'
+    - 'Breakdown com `event:page==/a|/a/|…`: A 4.144, B 2.144, C 1.131 (soma 7.419). O @dev mediu 4.130/2.141/1.131 mais cedo no mesmo dia.'
+    - 'Conjunto na consulta própria: 7.016 (o @dev mediu 6.999). Fica 403 abaixo da soma, e a diferença é a mesma nas duas medições.'
+    - 'Sem a barra final (`/dg-pg06-captura-a`): 0. Por isso as duas grafias vão sempre.'
+    - 'Na v1 o `*` é curinga: `/dg-pg06-captura-*` traz também as páginas `#ingresso` (775, 292 e 178). Ver SEC-001.'
+
+re_review:
+  range: 'd2f574f0..75b81e6e'
+  verified:
+    - 'REL-001: só o conjunto lança → linhas com número e `{ erro }` no conjunto, na v2 e na v1. O breakdown que lança continua como erro. Nada vai para o cache com o conjunto falho.'
+    - >-
+      Fallback v2 → v1: correto. Quem decide é só o breakdown, com 404 ou com 400 sem JSON de erro. Nesse caso o conjunto da v2
+      não serve para nada, e a v1 faz o próprio. Timeout ou erro HTTP do breakdown não passa para a v1, então o erro real
+      continua aparecendo.
+    - >-
+      SEC-001: a LP não contada sai de `porPagina`. Conferido com um teste temporário na web: a linha mostra "—" com "A resposta das
+      visitas não trouxe esta LP.", o Total mostra "—" com o caminho, e as outras LPs mantêm o número. Respeita AC2, AC4 e AC7.
+  mutations:
+    - 'Q2, Q4, Q5 → caem (1, 2 e 1 falhas)'
+    - 'WQ2, WQ3, WQ4 → caem (1 falha cada). Em WQ3 e WQ4 foi tirado só o `visitasDasLps`; no primeiro gate saía também o `filtrosDaConsolidada`'
+    - 'N1 conjunto da v2 sem o `.catch` → 3 falhas'
+    - 'N2 conjunto da v1 relança → 1 falha'
+    - 'N3 breakdown da v2 que lança vira lista vazia → 2 falhas'
+    - 'N4 breakdown da v2 que lança passa para a v1 → 2 falhas'
+    - 'N5 erro HTTP do breakdown da v2 passa para a v1 → SOBREVIVE (77/77). TEST-003'
+    - 'N6 cache gravado com o conjunto falho → 2 falhas'
+    - 'N7 LP não contada volta com 0 → 1 falha'
+    - 'N8 conjunto da v1 sem a LP não contada → 7 falhas'
+    - 'N9 `*` fora da regra da v1 → 3 falhas'
+
+history:
+  - { at: '2026-12-09T17:45:00Z', gate: CONCERNS, commit: 'd2f574f0', note: 'REL-001 e TEST-001 medium; TEST-002, SEC-001, REQ-001, REQ-002 e OPS-001 low' }
+  - { at: '2026-12-09T18:20:00Z', gate: PASS, note: 'QA fix 1 conferido; TEST-003 low novo' }
+
+# Mutações do primeiro gate, antes do QA fix 1.
+mutations_by_qa:
+  note: >-
+    Aplicadas com perl em bash, rodadas nos testes que leem esses arquivos (API 56 testes; web 108 ou 229) e revertidas
+    com `git checkout --`, com `git diff --quiet` limpo. Só valeu resultado com a linha "Tests N".
+  results:
+    - 'Q1 rota: cache da 18.108 sem o bloco `paginas` → 2 falhas'
+    - 'Q2 rota: ramo de erro da 18.108 sem o bloco `paginas` → SOBREVIVE (56/56). TEST-002'
+    - 'Q3 rota: ramo do motivo (sem_filtro, ga4) sem o bloco → 3 falhas'
+    - 'Q4 rota: chave do cache das LPs sem `desde`/`ate` → SOBREVIVE (56/56). TEST-001'
+    - 'Q5 rota: sem o limite de 100 LPs e 2048 caracteres → SOBREVIVE (56/56). TEST-002'
+    - 'Q6 `caminhoDaLpKey` sem tirar `www.` → 1 falha'
+    - 'Q7 `caminhoDaLpKey` com o fragmento → 1 falha'
+    - 'Q8 conjunto só com a 1ª LP no filtro → 2 falhas'
+    - 'Q9 v1 sem o `limit` → SOBREVIVE (equivalente: o padrão da v1 é 100 e o pedido aceita até 100 LPs)'
+    - 'WQ1 seção: `days` fixo em 30 na consulta das LPs → 1 falha'
+    - 'WQ2 hook: queryKey sem as `lpKeys` → SOBREVIVE (229/229). TEST-001'
+    - 'WQ3 tabela: memo das linhas sem `visitasDasLps` → SOBREVIVE (229/229). TEST-001'
+    - 'WQ4 tabela: memo do Total sem `visitasDasLps` → SOBREVIVE (229/229). TEST-001'
+    - 'WQ5 tabela: Total da Paga com Ing. Totais → 1 falha'
+    - 'WQ6 hook: consulta com filtro ligado → SOBREVIVE (sem efeito na tela, só 2 chamadas a mais)'
+    - 'WQ7 Total sem o `erroConjunto` → 1 falha'
+    - 'WQ8 Total sem o `sem_url` do modo rótulo → 1 falha'
+    - 'WQ9 tabela: tira a linha sem link antes do Total → SOBREVIVE (equivalente: `lpKeysDasVisitas` já tira)'
+    - 'WQ10 Total só com a linha sem link, sem `sem_url` → 1 falha'
+
+top_issues:
+  - id: 'TEST-003'
+    severity: low
+    finding: >-
+      Nenhum teste separa o erro HTTP do breakdown na v2 (401, 500, 400 com JSON) do fallback para a v1
+      (`packages/api/src/services/plausible.ts:1499`). Sem essa linha (N5), a v1 seria tentada e o motivo real da v2
+      sumiria. O teste atual responde 401 nas duas versões, por isso não pega. O código está certo.
+    suggested_action: 'No teste "breakdown recusado", responder erro só na v2 e esperar a exceção, sem nenhuma chamada à v1.'
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      O Total soma o resultado de TODAS as linhas, inclusive "Sem link resolvido" e LP `fora_do_site`, mas o conjunto só
+      tem as páginas do site. Com essas linhas na tabela, o Total da Consolidada sai alto. É o texto do AC4 e a
+      AUTO-DECISION do @dev. Na tabela do dg-pg06 que o gestor colou, nenhuma linha está nesse caso.
+    suggested_action: '@po decide: manter (AC4 literal), ou tirar do numerador do Total as linhas que não entram no conjunto e dizer isso no tooltip.'
+  - id: 'REQ-002'
+    severity: low
+    finding: >-
+      O site grava `/dg-pg06-captura-a/#ingresso` como outra página, e a Consolidada não conta quem só viu o
+      fragmento (775, 292 e 178 visitantes nos fragmentos). A união com a página mudaria a A em cerca de 2%. É o
+      caminho exato do AC2 e o que a aba Analytics mostra.
+    suggested_action: '@po confirma a exclusão, ou pede a união página + fragmento.'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'T4 e a conferência na tela dependem do deploy da API (contrato 71). Até lá, a web nova mostra "API atrás" na coluna.'
+    suggested_action: '@devops: API antes ou junto da web. Depois, conferir no dg-pg06 em modo URL com "Todos" e registrar na T4.'
+
+resolved_issues:
+  # Texto do primeiro gate; linhas do commit 4cb6ba15. Corrigidos em a26aba67 e f3a4baa0.
+  - id: 'REL-001'
+    severity: medium
+    finding: >-
+      AC4: "Se a consulta do conjunto falhar, o Total mostra '—' com `erro`, e as linhas mantêm o número." Isso só
+      vale para resposta HTTP de erro. Em `visitantesPorPagina` (`packages/api/src/services/plausible.ts:1473-1476`
+      na v2 e `:1492-1501` na v1), breakdown e conjunto vão num `Promise.all`, e `chamar` lança em timeout
+      (`AbortSignal.timeout(20_000)`) e em falha de rede. Se só o conjunto cair, a função inteira lança, a rota
+      responde `motivo: "erro"`, e todas as LPs ficam com "—". Conferido com um teste temporário: breakdown ok e
+      conjunto com TimeoutError resultam em "THROW The operation was aborted due to timeout". A tela não mostra
+      número errado, e nada vai para o cache.
+    suggested_action: >-
+      Tratar a exceção só na chamada do conjunto (por exemplo, `.catch((e) => ({ tipo: "erro", detalhe: … }))` na v2
+      e o equivalente na v1) e testar o conjunto que lança: linhas com número e `erroConjunto` no Total.
+  - id: 'TEST-001'
+    severity: medium
+    finding: >-
+      Três trechos de fio podem dar número errado ou tela parada sem derrubar teste. (1) `routes/plausible.ts:571`:
+      sem `desde`/`ate` na chave do cache (Q4), trocar o período em menos de 10 min divide o resultado novo pelos
+      visitantes da janela antiga. O eco do AC5 não pega, porque `desde`/`ate` vêm do pedido, não do cache.
+      (2) `use-visitas-da-lp.ts:85`: sem as `lpKeys` na queryKey (WQ2), uma correção manual de LP deixa o conjunto
+      antigo no Total. (3) `lp-performance-table.tsx:939` e `:1034`: sem `visitasDasLps` nas dependências dos memos
+      (WQ3, WQ4), a Consolidada fica em "—" quando as visitas chegam depois das linhas, que é a ordem normal na
+      tela. O jsdom atual só renderiza uma vez, com tudo pronto.
+    suggested_action: >-
+      (1) No teste de cache da rota, pedir a mesma lista com `days` diferente e esperar consulta nova. (2) No fio do
+      hook, esperar `lpKeys.join("\n")` na queryKey. (3) No jsdom da tabela, renderizar com `carregando` e depois
+      usar `rerender` com o estado `ok`: a linha e o Total precisam virar número. Repetir Q4, WQ2, WQ3 e WQ4.
+  - id: 'TEST-002'
+    severity: low
+    finding: >-
+      Na rota (`packages/api/src/routes/plausible.ts`), dois trechos não têm teste. O ramo de erro da consulta da
+      18.108 (`:706`) pode perder o bloco `paginas` (Q2), e a web mostraria "API atrás" em vez do erro. O limite de
+      100 LPs e 2048 caracteres (`:90`) pode sumir (Q5).
+    suggested_action: 'Teste com a série da etapa falhando e o bloco `paginas` presente, e um pedido com 101 LPs esperando 400.'
+  - id: 'SEC-001'
+    severity: low
+    finding: >-
+      No fallback v1 (`plausible.ts:1490`), o caminho entra cru em `event:page==…`. `|` separa alternativas, `;` junta
+      outro filtro e `*` é curinga (confirmado na instância com GET). Um `lpKey` com esses caracteres deixaria de
+      casar exato. O efeito fica nos dados do próprio projeto, porque o `site_id` vem do banco. O dg-pg06 responde na
+      v2, e URL de LP quase nunca tem esses caracteres.
+    suggested_action: 'Na v1, escapar `|` (o Plausible aceita `\|`) e tratar caminho com `*` ou `;` como sem número, com motivo.'
+
+recommendation: >-
+  Pronto para o @devops. TEST-003 pode entrar em outra mudança. REQ-001 e REQ-002 vão para o @po e não bloqueiam.
+
+waiver: { active: false }

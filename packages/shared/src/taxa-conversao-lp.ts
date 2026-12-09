@@ -36,6 +36,13 @@ export function txConvMidiaPaga(resultadoPago: number, lpViews: number): number 
  *   lançamento por enquanto lê só o Plausible.
  * - `api_atras` (Story 18.108): a API não tem a rota das visitas (deploy em
  *   ciclo diferente do painel).
+ * - `fora_do_site` (Story 18.110): a LP está num domínio que o Plausible do
+ *   projeto não mede.
+ * - `sem_url` (Story 18.110): a linha não é uma página (modo rótulo, LP ×
+ *   temperatura, ou a linha "Sem link resolvido").
+ * - `filtro_sem_visitas` (Story 18.110): Hot/Cold ou Vídeo/Estático ligado — as
+ *   visitas do Plausible não se separam assim, e o número misturaria a base
+ *   filtrada com o denominador inteiro.
  */
 export type MotivoSemConsolidada =
   | "sem_fonte"
@@ -44,7 +51,10 @@ export type MotivoSemConsolidada =
   | "pendente"
   | "ga4_pendente"
   | "api_atras"
-  | "sem_vendas";
+  | "sem_vendas"
+  | "fora_do_site"
+  | "sem_url"
+  | "filtro_sem_visitas";
 
 export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   sem_fonte: "Sem GA4 nem Plausible neste projeto — não há como contar as visitas da LP.",
@@ -59,6 +69,12 @@ export const MENSAGEM_SEM_CONSOLIDADA: Record<MotivoSemConsolidada, string> = {
   // únicos, que vêm da planilha de vendas da etapa. Sem ela não há numerador.
   sem_vendas:
     "Na Captação Paga a Consolidada conta os ingressos únicos, e esta etapa não tem vendas lidas (veja a planilha de vendas da etapa).",
+  // Story 18.110 — a Consolidada por LP na tabela "Desempenho de Testes de LPs".
+  // O texto com o host e o domínio vem no `detalhe` (ver `mensagemDaConsolidada`).
+  fora_do_site: "Esta LP está em outro domínio, e o Plausible do projeto mede só o domínio dele.",
+  sem_url: "A linha é LP × temperatura, e as visitas do Plausible são por página. Use o modo URL.",
+  filtro_sem_visitas:
+    "As visitas da LP não se separam por Hot/Cold nem pelo formato do criativo. Volte para Todos para ver a Consolidada.",
 };
 
 /** Consolidada: resultado total ÷ usuários únicos na LP × 100, ou o motivo de não haver. */

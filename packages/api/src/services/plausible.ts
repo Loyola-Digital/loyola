@@ -337,6 +337,30 @@ async function consultarV2(
   dimensions: string[],
   pageFilter?: string | null,
 ): Promise<RespostaV2> {
+  // Mesmo papel do `ga4_page_filter` da etapa: recortar a instância inteira
+  // no pedaço que é daquela etapa. Sem isso, toda etapa do projeto mostraria
+  // o número do site todo.
+  return consultarV2ComFiltros(
+    creds,
+    siteId,
+    inicio,
+    fim,
+    metrics,
+    dimensions,
+    pageFilter ? [["contains", "event:page", [pageFilter]]] : null,
+  );
+}
+
+/** `consultarV2` com os filtros prontos (Story 18.110: `is` com a lista de caminhos). */
+async function consultarV2ComFiltros(
+  creds: PlausibleCreds,
+  siteId: string,
+  inicio: string,
+  fim: string,
+  metrics: string[],
+  dimensions: string[],
+  filters: unknown[] | null,
+): Promise<RespostaV2> {
   const r = await chamar<V2Resposta>(creds, "/api/v2/query", {
     method: "POST",
     body: {
@@ -344,12 +368,7 @@ async function consultarV2(
       metrics,
       date_range: [inicio, fim],
       dimensions,
-      // Mesmo papel do `ga4_page_filter` da etapa: recortar a instância inteira
-      // no pedaço que é daquela etapa. Sem isso, toda etapa do projeto mostraria
-      // o número do site todo.
-      ...(pageFilter
-        ? { filters: [["contains", "event:page", [pageFilter]]] }
-        : {}),
+      ...(filters ? { filters } : {}),
     },
   });
   // 404 = a rota não existe (instância antiga): vale tentar a v1.
@@ -1373,5 +1392,158 @@ export async function visitantesDaLp(
     apiVersion: "v1",
     porDia: serieDeVisitantesV1(serieV1.data.results ?? []),
     periodo: n(agregado.visitors?.value ?? 0),
+  };
+}
+
+// ============================================================
+// Story 18.110 — visitantes de cada LP da tabela de testes (Tx Conv. Consolidada por LP)
+// ============================================================
+
+/** Visitantes únicos por caminho exato e do conjunto dos caminhos. */
+export interface VisitantesPorPagina {
+  apiVersion: "v2" | "v1";
+  /**
+   * Caminho pedido (sem barra final) → visitantes únicos da página. Na v1, o
+   * caminho que o filtro não expressa exato (`RESERVADO_NO_FILTRO_V1`) fica
+   * AUSENTE: não foi contado, o que é diferente de 0 visitante.
+   */
+  porCaminho: Map<string, number>;
+  /**
+   * Visitantes únicos do CONJUNTO — consulta própria com a lista inteira, nunca
+   * a soma das páginas (AC4). Falha da consulta do conjunto não derruba as
+   * linhas: vem como `{ erro }`.
+   */
+  conjunto: number | { erro: string };
+}
+
+/** Breakdown `event:page` da v2: `{ dimensions: ["/a/"], metrics: [visitors] }` → mapa. */
+export function paginasDoBreakdownV2(
+  linhas: ReadonlyArray<{ metrics: number[]; dimensions: string[] }>,
+): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const linha of linhas) {
+    const pagina = String(linha.dimensions?.[0] ?? "");
+    if (pagina) m.set(pagina, (m.get(pagina) ?? 0) + n(linha.metrics?.[0]));
+  }
+  return m;
+}
+
+/** Breakdown `event:page` da v1: `{ page: "/a/", visitors: 12 }` → mapa. */
+export function paginasDoBreakdownV1(linhas: ReadonlyArray<Record<string, unknown>>): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const linha of linhas) {
+    const pagina = String(linha.page ?? "");
+    if (pagina) m.set(pagina, (m.get(pagina) ?? 0) + n(linha.visitors));
+  }
+  return m;
+}
+
+/**
+ * Caminho → visitantes, pelo casamento EXATO com as grafias do caminho (com e
+ * sem barra final, `formasDoCaminho`). Nunca `contains`: `/captura-a` não leva
+ * as visitas de `/captura-ab`, nem as de `/captura-a/#ingresso` (o Plausible
+ * grava o fragmento como outra página).
+ *
+ * As duas grafias somam: o site grava uma só delas (na T0, sempre com barra),
+ * então a soma não conta ninguém duas vezes na prática.
+ */
+export function visitantesDosCaminhos(
+  caminhos: readonly string[],
+  porPagina: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const r = new Map<string, number>();
+  for (const caminho of caminhos) {
+    r.set(caminho, formasDoCaminho(caminho).reduce((soma, forma) => soma + (porPagina.get(forma) ?? 0), 0));
+  }
+  return r;
+}
+
+/** O texto de uma chamada que LANÇOU (timeout, rede), para o `{ erro }` do conjunto. */
+function textoDaExcecao(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : "o Plausible não respondeu";
+}
+
+/**
+ * O que o filtro em texto da v1 lê como sintaxe, e não como parte do caminho:
+ * `|` (OU), `;` (outro filtro), `*` (curinga, medido na instância), `\` (escape)
+ * e os operadores `==`/`!=`. Um caminho com isso poderia contar mais páginas do
+ * que a dele, então não vai para a v1. A v2 manda a lista em JSON: lá é literal.
+ */
+const RESERVADO_NO_FILTRO_V1 = /[|;*\\]|[!=]=/;
+
+/**
+ * Visitantes únicos de cada caminho e do conjunto, na janela. Duas consultas
+ * com o MESMO filtro (`is event:page` com as grafias de todos os caminhos, lista
+ * = OU): o breakdown por `event:page` dá as linhas; a mesma consulta sem
+ * dimensão dá o conjunto. v2 com fallback v1 (`event:page==/a|/a/|/b…`, medido
+ * na T0: o `|` da v1 casa exato e devolve os mesmos números da v2).
+ *
+ * Só o breakdown derruba a função. O conjunto que falha, por resposta de erro ou
+ * por exceção (timeout, rede), vira `{ erro }` e as linhas ficam (AC4).
+ */
+export async function visitantesPorPagina(
+  creds: PlausibleCreds,
+  siteId: string,
+  desde: string,
+  ate: string,
+  caminhos: readonly string[],
+): Promise<VisitantesPorPagina> {
+  const formas = [...new Set(caminhos.flatMap((c) => formasDoCaminho(c)))];
+  const filtros = [["is", "event:page", formas]];
+  const [breakdown, conjunto] = await Promise.all([
+    consultarV2ComFiltros(creds, siteId, desde, ate, ["visitors"], ["event:page"], filtros),
+    consultarV2ComFiltros(creds, siteId, desde, ate, ["visitors"], [], filtros).catch(
+      (err: unknown): RespostaV2 => ({ tipo: "erro", detalhe: textoDaExcecao(err) }),
+    ),
+  ]);
+  if (breakdown.tipo === "erro") throw new PlausibleErro(breakdown.detalhe);
+  if (breakdown.tipo === "ok") {
+    return {
+      apiVersion: "v2",
+      porCaminho: visitantesDosCaminhos(caminhos, paginasDoBreakdownV2(breakdown.linhas)),
+      conjunto:
+        conjunto.tipo === "ok"
+          ? n(conjunto.linhas[0]?.metrics?.[0] ?? 0)
+          : { erro: conjunto.tipo === "erro" ? conjunto.detalhe : "A API v2 do Plausible não respondeu ao conjunto." },
+    };
+  }
+
+  // --- v1 (instância antiga) ---
+  const contaveis = caminhos.filter((c) => !RESERVADO_NO_FILTRO_V1.test(c));
+  const foraDaV1 = caminhos.filter((c) => RESERVADO_NO_FILTRO_V1.test(c));
+  // Sem uma das LPs o conjunto sairia menor que o real, e a taxa do Total, maior.
+  const erroForaDaV1 =
+    foraDaV1.length > 0
+      ? { erro: `a API v1 do Plausible não filtra pelo caminho exato de ${foraDaV1.join(", ")}` }
+      : null;
+  if (erroForaDaV1 && contaveis.length === 0) {
+    return { apiVersion: "v1", porCaminho: new Map(), conjunto: erroForaDaV1 };
+  }
+  const formasV1 = [...new Set(contaveis.flatMap((c) => formasDoCaminho(c)))];
+  const filtroV1Lista = `&filters=${encodeURIComponent(`event:page==${formasV1.join("|")}`)}`;
+  const base = `site_id=${encodeURIComponent(siteId)}&period=custom&date=${intervalo(desde, ate)}`;
+  const consultarConjuntoV1 = async (): Promise<VisitantesPorPagina["conjunto"]> => {
+    try {
+      const r = await chamar<{ results?: Record<string, { value: number }> }>(
+        creds,
+        `/api/v1/stats/aggregate?${base}&metrics=visitors${filtroV1Lista}`,
+      );
+      return r.ok ? n(r.data.results?.visitors?.value ?? 0) : { erro: mensagemDoPlausible(r.erro, r.status) };
+    } catch (err) {
+      return { erro: textoDaExcecao(err) };
+    }
+  };
+  const [breakdownV1, conjuntoV1] = await Promise.all([
+    chamar<{ results?: Array<Record<string, unknown>> }>(
+      creds,
+      `/api/v1/stats/breakdown?${base}&property=event:page&metrics=visitors&limit=${Math.max(100, formasV1.length)}${filtroV1Lista}`,
+    ),
+    erroForaDaV1 ?? consultarConjuntoV1(),
+  ]);
+  if (!breakdownV1.ok) throw new PlausibleErro(mensagemDoPlausible(breakdownV1.erro, breakdownV1.status));
+  return {
+    apiVersion: "v1",
+    porCaminho: visitantesDosCaminhos(contaveis, paginasDoBreakdownV1(breakdownV1.data.results ?? [])),
+    conjunto: conjuntoV1,
   };
 }

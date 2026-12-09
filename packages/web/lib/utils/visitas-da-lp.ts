@@ -30,7 +30,22 @@ import {
 import { ehApiAtras, type ErroLido } from "@/lib/utils/mensagem-de-api-atras";
 import type { DailyRow } from "@/lib/utils/funnel-metrics";
 
-/** O corpo de `GET …/stages/:stageId/visitas-da-lp` (contrato 68). */
+/** Story 18.110 — uma LP da tabela de testes, como a API devolve (contrato 71). */
+export type VisitasDaPagina =
+  | { lpKey: string; caminho: string; visitantes: number }
+  | { lpKey: string; motivo: "fora_do_site"; host: string };
+
+/** Story 18.110 — o bloco `paginas` (só quando o pedido traz `paginas`). */
+export interface PaginasDaLp {
+  site: string | null;
+  motivo?: "sem_fonte" | "ga4_pendente" | "erro";
+  erro?: string;
+  porPagina: VisitasDaPagina[];
+  conjunto: number | null;
+  erroConjunto?: string;
+}
+
+/** O corpo de `GET …/stages/:stageId/visitas-da-lp` (contrato 68; `paginas` no 71). */
 export interface RespostaVisitasDaLp {
   desde: string;
   ate: string;
@@ -39,6 +54,8 @@ export interface RespostaVisitasDaLp {
   erro?: string;
   porDia: { dia: string; visitantes: number }[];
   periodo: number | null;
+  /** Story 18.110: ausente = API anterior ao contrato 71 (ou pedido sem `paginas`). */
+  paginas?: PaginasDaLp;
 }
 
 export type EstadoDasVisitas =
