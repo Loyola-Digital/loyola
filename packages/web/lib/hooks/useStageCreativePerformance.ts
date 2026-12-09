@@ -27,6 +27,7 @@ import {
 } from "@/lib/utils/recomputo-creative-performance";
 import type { LpPorAnuncio } from "@/lib/utils/lps-do-lancamento";
 import type { VendasPorLpDaEtapa } from "@/lib/utils/vendas-por-lp";
+import type { FaixasDaLinha, FaixasPorLpDaEtapa } from "@/lib/utils/faixas-por-lp";
 
 export interface CreativePerformanceData {
   /** O representante do grupo (`group.adIds[0]` na rota) — NÃO é a lista. */
@@ -92,6 +93,8 @@ export interface LpBreakdownRow {
   ingressosTotais?: number;
   revenueUnico?: number;
   revenueTotal?: number;
+  /** Story 18.107: únicos da LP×temperatura por faixa (ausente = nenhum, ou API < 70). */
+  faixas?: FaixasDaLinha;
 }
 
 export interface StageCreativePerformanceResponse {
@@ -111,6 +114,11 @@ export interface StageCreativePerformanceResponse {
    * API anterior ao contrato 65 (a tabela de LPs fica como era).
    */
   vendasPorLp?: VendasPorLpDaEtapa;
+  /**
+   * Story 18.107: o estado das faixas por LP (Paga). Ausente = API anterior ao
+   * contrato 70 — as colunas de faixa mostram "—" com o aviso de API atrás.
+   */
+  faixasPorLp?: FaixasPorLpDaEtapa;
   summary: {
     totalSpend: number;
     totalLeads: number;

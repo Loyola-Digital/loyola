@@ -50,6 +50,15 @@ import { businessToday } from "../utils/sale-date.js";
 import { buscarPlanilhasDeLeads, lerPlanilhasDeLeads } from "../utils/planilhas-de-leads.js";
 import { postDoAnuncio, postDoGrupo } from "../utils/post-do-criativo.js";
 import {
+  COLUNAS_DAS_FAIXAS,
+  contarFaixasDosUnicos,
+  estadoDasFaixasPorLp,
+  somarFaixasPorChave,
+  type FaixasDaLinha,
+  type FaixasPorLpDaEtapa,
+} from "../utils/faixas-por-lp.js";
+import { respostasComFaixaDaEtapa, type RespostasComFaixaDaEtapa } from "./lead-scoring.js";
+import {
   chavesDeLeadsPagosPorAnuncio,
   chavesDeLeadsPagosPorNome,
   leadsPagosDoCriativo,
@@ -89,10 +98,15 @@ import {
  * Sem subir, o cache serviria a resposta sem o campo (a tabela fica como era)
  * por até 2 h depois do deploy.
  *
+ * `:v10` (Story 18.107) = a resposta ganha `faixasPorLp` e as contagens
+ * `faixas` por anúncio e por LP×temperatura. Sem subir, o cache serviria a
+ * resposta sem o campo, e as colunas de faixa mostrariam o aviso de API atrás
+ * por até 2 h depois do deploy.
+ *
  * A troca esfria também a tabela de Criativos (mesma entrada): a primeira
  * abertura depois do deploy paga a Meta ao vivo.
  */
-export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v9";
+export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10";
 
 export function chaveDoCacheCreativePerformance(stageId: string, days: number): string {
   return `${stageId}:${days}:${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
@@ -507,6 +521,17 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         // `Promise.all` dentro de `if (leadsSheet)`: sem planilha de leads, ou
         // com a de leads falhando, a venda nem era lida e a tabela de LPs
         // mostrava 0 venda em toda LP, sem dizer por quê.
+        // Story 18.107 (AC2): na Captação Paga, as respostas do Lead Scoring da
+        // etapa, com a faixa da Dados diários. A leitura começa aqui, junto com
+        // as planilhas, e só é aguardada depois da atribuição das vendas. Nunca
+        // rejeita: falha vira `erro` (o estado `falha_pesquisa`, AC5).
+        const ehPaga = stage.stageType === "paid";
+        const leituraDaPesquisa: Promise<RespostasComFaixaDaEtapa | null> = ehPaga
+          ? respostasComFaixaDaEtapa(fastify.db, stageId, funnel.projectId).catch(
+              (erro: unknown): RespostasComFaixaDaEtapa => ({ configurado: true, erro }),
+            )
+          : Promise.resolve(null);
+
         const [leituraLeads, leituraVendas] = await Promise.allSettled([
           leadsSheet ? lerPlanilhasDeLeads(planilhasDeLeads) : Promise.resolve(null),
           salesSheet
@@ -664,6 +689,55 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           addUniqueToLp(creativeSaleMetrics.revenueUnicoByAdId, "revenueUnico");
           revenueFromSaleContent = true;
           revenueSource = "sale_content";
+        }
+
+        // Story 18.107 (AC1, AC2, AC5): faixas por LP na Captação Paga. As
+        // pessoas são os únicos do "Ing. Únicos" (`adIdDoUnicoPorEmail`, a MESMA
+        // decisão de `computeCreativeSalesMetrics`), no anúncio do `co=` da
+        // captura que os fez únicos; o universo de anúncios é o do
+        // `addUniqueToLp` (`campaignByAdId`).
+        const pesquisaDaEtapa = await leituraDaPesquisa;
+        if (pesquisaDaEtapa && "erro" in pesquisaDaEtapa) {
+          fastify.log.warn(
+            { err: pesquisaDaEtapa.erro, stageId },
+            "creative-performance: falha lendo a pesquisa do Lead Scoring — faixas por LP em \"—\"",
+          );
+        }
+        const faixasPorLp: FaixasPorLpDaEtapa = {
+          colunas: COLUNAS_DAS_FAIXAS,
+          estado: estadoDasFaixasPorLp({
+            ehPaga,
+            leadScoringConectado: !!pesquisaDaEtapa?.configurado,
+            atribuicaoRodou: creativeSaleMetrics !== null,
+            pesquisaLida: !!pesquisaDaEtapa && "respostas" in pesquisaDaEtapa,
+          }),
+          respostas: 0,
+          casadas: 0,
+          semLinha: 0,
+        };
+        let faixasPorAnuncio = new Map<string, FaixasDaLinha>();
+        let faixasPorChaveDeLp = new Map<string, FaixasDaLinha>();
+        if (
+          faixasPorLp.estado === "ok" &&
+          creativeSaleMetrics &&
+          pesquisaDaEtapa &&
+          "respostas" in pesquisaDaEtapa
+        ) {
+          const contagem = contarFaixasDosUnicos(
+            pesquisaDaEtapa.respostas,
+            creativeSaleMetrics.adIdDoUnicoPorEmail,
+            (adId) => campaignByAdId.has(adId),
+          );
+          faixasPorAnuncio = contagem.porAnuncio;
+          faixasPorChaveDeLp = somarFaixasPorChave(contagem.porAnuncio, (adId) => {
+            const campaignName = campaignByAdId.get(adId);
+            if (!campaignName) return null;
+            const { lpName, temperature } = lpAndTempFromCampaignName(campaignName);
+            return `${lpName}__${temperature}`;
+          });
+          faixasPorLp.respostas = contagem.respostas;
+          faixasPorLp.casadas = contagem.casadas;
+          faixasPorLp.semLinha = contagem.semLinha;
         }
 
         if (leadsSheet) {
@@ -1106,6 +1180,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           ingressosTotais?: number;
           revenueUnico?: number;
           revenueTotal?: number;
+          /** Story 18.107: pessoas do "Ing. Únicos" da LP por faixa (ausente = nenhuma). */
+          faixas?: FaixasDaLinha;
         };
         const campaignInsights = await withBudget(
           fetchCampaignInsights(
@@ -1195,6 +1271,12 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           agg.revenueUnico = (agg.revenueUnico ?? 0) + uv.revenueUnico;
           agg.revenueTotal = (agg.revenueTotal ?? 0) + uv.revenueTotal;
         }
+        // Story 18.107: as faixas na MESMA chave do "Ing. Únicos" (LP×temperatura).
+        // Toda chave daqui já existe: só há faixa onde há único (`salesUniqueByLp`).
+        for (const [key, f] of faixasPorChaveDeLp) {
+          const agg = lpBreakdownMap.get(key);
+          if (agg) agg.faixas = { ...f };
+        }
         const lpBreakdown = Array.from(lpBreakdownMap.values());
 
         // Story 18.83: a tabela de LPs passa a identificar a página pela URL do
@@ -1212,6 +1294,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
             vendas: vendasPorAnuncio,
             ingressos: creativeSaleMetrics,
           },
+          // Story 18.107: as faixas na MESMA chave do "Ing. Únicos" (anúncio).
+          faixas: faixasPorAnuncio,
         });
 
         // Story 18.83 (AC8): a leitura da tabela aciona a mesma auto-cura do
@@ -1246,6 +1330,9 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           creatives,
           lpBreakdown,
           lpPorAnuncio,
+          // Story 18.107 (AC5, AC6): o estado das faixas por LP e as respostas
+          // sem linha. A presença do campo é o que separa a API antiga.
+          faixasPorLp,
           // Story 18.104 (AC3–AC5): por que as vendas por LP são o que são.
           vendasPorLp,
           summary: {
