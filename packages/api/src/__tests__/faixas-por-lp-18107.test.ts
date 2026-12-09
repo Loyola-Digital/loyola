@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import ts from "typescript";
+import { describe, expect, it, vi } from "vitest";
 import { computeCreativeSalesMetrics } from "../utils/creative-sales-metrics.js";
 import {
   COLUNAS_DAS_FAIXAS,
@@ -269,5 +270,230 @@ describe("Story 18.107 — fio da rota", () => {
 
   it("AC7: a chave do cache subiu (payload novo)", () => {
     expect(rota).toMatch(/VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10"/);
+  });
+});
+
+/*
+ * QA fix (gate CONCERNS, TEST-001 e TEST-003) — o fio EXECUTADO.
+ *
+ * A rota não tem harness de `inject` (Supabase, Sheets e Meta no mesmo
+ * handler de 1.400 linhas). Em vez de só casar texto, estes testes recortam da
+ * rota os trechos que montam o estado das faixas, transpilam o TypeScript e
+ * EXECUTAM o trecho com entradas controladas, nos dois casos de cada sinal.
+ * Se a âncora sumir (trecho renomeado ou movido), o teste quebra dizendo qual.
+ */
+const ROTA_DAS_FAIXAS = readFileSync(new URL("../routes/stage-creative-performance.ts", import.meta.url), "utf-8");
+
+function posicaoDepoisDe(fonte: string, ancora: string, desde = 0): number {
+  const i = fonte.indexOf(ancora, desde);
+  if (i < 0) throw new Error(`âncora não encontrada na rota: ${ancora}`);
+  return i + ancora.length;
+}
+
+/** De `abre` (um `(`, `{` ou `[`) até o par que o fecha, inclusive. */
+function blocoBalanceado(fonte: string, abre: number): { texto: string; fim: number } {
+  let nivel = 0;
+  for (let i = abre; i < fonte.length; i++) {
+    const ch = fonte[i];
+    if (ch === "(" || ch === "{" || ch === "[") nivel++;
+    else if (ch === ")" || ch === "}" || ch === "]") {
+      nivel--;
+      if (nivel === 0) return { texto: fonte.slice(abre, i + 1), fim: i + 1 };
+    }
+  }
+  throw new Error(`bloco sem fechamento a partir de ${abre}`);
+}
+
+/** A expressão que começa em `inicio` e vai até o `;` fora de parênteses/chaves. */
+function expressaoAtePontoEVirgula(fonte: string, inicio: number): string {
+  let nivel = 0;
+  for (let i = inicio; i < fonte.length; i++) {
+    const ch = fonte[i];
+    if (ch === "(" || ch === "{" || ch === "[") nivel++;
+    else if (ch === ")" || ch === "}" || ch === "]") nivel--;
+    else if (ch === ";" && nivel === 0) return fonte.slice(inicio, i).trim();
+  }
+  throw new Error(`expressão sem ";" a partir de ${inicio}`);
+}
+
+/** Transpila o trecho (TS → JS) e devolve uma função com `nomes` no escopo. */
+function compilarTrecho(nomes: string[], codigoTs: string, retorno: string): (...args: unknown[]) => unknown {
+  const js = ts.transpileModule(codigoTs, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  return new Function(...nomes, `${js}\n${retorno}`) as (...args: unknown[]) => unknown;
+}
+
+const expressaoDaRota = (nomes: string[], expressao: string) =>
+  compilarTrecho(nomes, `const __valor = (${expressao});`, "return __valor;");
+
+type EntradaDoEstado = Parameters<typeof estadoDasFaixasPorLp>[0];
+
+describe("Story 18.107 — QA fix (TEST-001): o estado do AC5 que a rota monta e passa a estadoDasFaixasPorLp", () => {
+  const argumento = blocoBalanceado(
+    ROTA_DAS_FAIXAS,
+    ROTA_DAS_FAIXAS.indexOf("{", posicaoDepoisDe(ROTA_DAS_FAIXAS, "estado: estadoDasFaixasPorLp(")),
+  ).texto;
+  const montar = expressaoDaRota(["ehPaga", "pesquisaDaEtapa", "creativeSaleMetrics"], argumento) as (
+    ehPaga: boolean,
+    pesquisaDaEtapa: RespostasDaPesquisa | null,
+    creativeSaleMetrics: object | null,
+  ) => EntradaDoEstado;
+  const estado = (...a: Parameters<typeof montar>) => estadoDasFaixasPorLp(montar(...a));
+
+  type RespostasDaPesquisa =
+    | { configurado: false }
+    | { configurado: true; respostas: RespostaComFaixa[] }
+    | { configurado: true; erro: unknown };
+  const LIDA: RespostasDaPesquisa = { configurado: true, respostas: [resposta("ana@x.com", "A")] };
+  const SEM_LEAD_SCORING: RespostasDaPesquisa = { configurado: false };
+  const FALHOU: RespostasDaPesquisa = { configurado: true, erro: new Error("Sheets 503") };
+  const ATRIBUICAO = { adIdDoUnicoPorEmail: new Map([["ana@x.com", "222"]]) };
+
+  it("Paga com tudo no lugar: os quatro sinais verdadeiros → ok", () => {
+    expect(montar(true, LIDA, ATRIBUICAO)).toEqual({
+      ehPaga: true,
+      leadScoringConectado: true,
+      atribuicaoRodou: true,
+      pesquisaLida: true,
+    });
+    expect(estado(true, LIDA, ATRIBUICAO)).toBe("ok");
+  });
+
+  // Mutação M2 (`atribuicaoRodou: true`): etapa sem atribuição viraria "ok" com mapas vazios (0 sem conta).
+  it("atribuicaoRodou segue `creativeSaleMetrics`: sem atribuição → sem_atribuicao", () => {
+    expect(montar(true, LIDA, ATRIBUICAO).atribuicaoRodou).toBe(true);
+    expect(montar(true, LIDA, null).atribuicaoRodou).toBe(false);
+    expect(estado(true, LIDA, null)).toBe("sem_atribuicao");
+  });
+
+  // Mutação M4 (`leadScoringConectado: true` ou fixo em false): o motivo errado, ou a Paga inteira sem faixas.
+  it("leadScoringConectado segue `configurado` da leitura: sem pesquisa → sem_lead_scoring", () => {
+    expect(montar(true, LIDA, ATRIBUICAO).leadScoringConectado).toBe(true);
+    expect(montar(true, FALHOU, ATRIBUICAO).leadScoringConectado).toBe(true);
+    expect(montar(true, SEM_LEAD_SCORING, ATRIBUICAO).leadScoringConectado).toBe(false);
+    expect(montar(false, null, ATRIBUICAO).leadScoringConectado).toBe(false);
+    expect(estado(true, SEM_LEAD_SCORING, ATRIBUICAO)).toBe("sem_lead_scoring");
+  });
+
+  // Mutação M6 (`pesquisaLida: true`): a pesquisa que falhou viraria "ok" com 0 em toda LP.
+  it("pesquisaLida só com `respostas`: leitura que falhou → falha_pesquisa", () => {
+    expect(montar(true, LIDA, ATRIBUICAO).pesquisaLida).toBe(true);
+    expect(montar(true, FALHOU, ATRIBUICAO).pesquisaLida).toBe(false);
+    expect(montar(true, SEM_LEAD_SCORING, ATRIBUICAO).pesquisaLida).toBe(false);
+    expect(montar(false, null, ATRIBUICAO).pesquisaLida).toBe(false);
+    expect(estado(true, FALHOU, ATRIBUICAO)).toBe("falha_pesquisa");
+  });
+
+  it("fora da Paga, sem leitura → nao_se_aplica", () => {
+    expect(montar(false, null, ATRIBUICAO).ehPaga).toBe(false);
+    expect(estado(false, null, ATRIBUICAO)).toBe("nao_se_aplica");
+  });
+
+  // Mutação M12 (`!ehPaga ? respostasComFaixaDaEtapa(…)`): a Paga cairia inteira em "Conecte a pesquisa…".
+  describe("a leitura da pesquisa acontece na Captação Paga, e só nela", () => {
+    const inicio = ROTA_DAS_FAIXAS.indexOf("=", posicaoDepoisDe(ROTA_DAS_FAIXAS, "const leituraDaPesquisa")) + 1;
+    const ler = expressaoDaRota(
+      ["ehPaga", "respostasComFaixaDaEtapa", "fastify", "stageId", "funnel"],
+      expressaoAtePontoEVirgula(ROTA_DAS_FAIXAS, inicio),
+    ) as (
+      ehPaga: boolean,
+      ler: (...a: unknown[]) => Promise<RespostasDaPesquisa>,
+      fastify: { db: object },
+      stageId: string,
+      funnel: { projectId: string },
+    ) => Promise<RespostasDaPesquisa | null>;
+    const DB = { banco: "falso" };
+
+    it("Paga: lê a pesquisa da etapa e do projeto, e entrega a leitura", async () => {
+      const leitura = vi.fn().mockResolvedValue(LIDA);
+      await expect(ler(true, leitura, { db: DB }, "etapa-1", { projectId: "proj-1" })).resolves.toBe(LIDA);
+      expect(leitura).toHaveBeenCalledTimes(1);
+      expect(leitura).toHaveBeenCalledWith(DB, "etapa-1", "proj-1");
+    });
+
+    it("Paga com a leitura rejeitando: vira `erro` (falha_pesquisa), nunca rejeita", async () => {
+      const motivo = new Error("Tally 500");
+      const leitura = vi.fn().mockRejectedValue(motivo);
+      const r = await ler(true, leitura, { db: DB }, "etapa-1", { projectId: "proj-1" });
+      expect(r).toEqual({ configurado: true, erro: motivo });
+      expect(estadoDasFaixasPorLp(montar(true, r, ATRIBUICAO))).toBe("falha_pesquisa");
+    });
+
+    it("fora da Paga: não lê a pesquisa", async () => {
+      const leitura = vi.fn().mockResolvedValue(LIDA);
+      await expect(ler(false, leitura, { db: DB }, "etapa-1", { projectId: "proj-1" })).resolves.toBeNull();
+      expect(leitura).not.toHaveBeenCalled();
+    });
+
+    // A régua da Paga é o `stageType` da etapa (REQ-001 do gate: a `event_capture`
+    // está com o @po; se ela entrar, este caso muda junto).
+    it("`ehPaga` vem do stageType da etapa", () => {
+      const ehPaga = expressaoDaRota(
+        ["stage"],
+        expressaoAtePontoEVirgula(ROTA_DAS_FAIXAS, posicaoDepoisDe(ROTA_DAS_FAIXAS, "const ehPaga =")),
+      ) as (stage: { stageType: string }) => boolean;
+      expect(ehPaga({ stageType: "paid" })).toBe(true);
+      expect(ehPaga({ stageType: "free" })).toBe(false);
+    });
+  });
+});
+
+describe("Story 18.107 — QA fix (TEST-003): o modo rótulo na rota", () => {
+  // A função da rota (não exportada), executada como está no arquivo.
+  const inicioDaFuncao = ROTA_DAS_FAIXAS.indexOf("function lpAndTempFromCampaignName(");
+  const parametros = blocoBalanceado(ROTA_DAS_FAIXAS, ROTA_DAS_FAIXAS.indexOf("(", inicioDaFuncao));
+  const tipoDeRetorno = blocoBalanceado(ROTA_DAS_FAIXAS, ROTA_DAS_FAIXAS.indexOf("{", parametros.fim));
+  const corpo = blocoBalanceado(ROTA_DAS_FAIXAS, ROTA_DAS_FAIXAS.indexOf("{", tipoDeRetorno.fim));
+  const lpAndTempFromCampaignName = expressaoDaRota([], ROTA_DAS_FAIXAS.slice(inicioDaFuncao, corpo.fim))();
+
+  // Mutação M5: a chave sem a temperatura real (ex.: `${lpName}__hot`, ou só `${lpName}`)
+  // põe a faixa do Cold no Hot, ou em chave nenhuma do `lpBreakdownMap`.
+  it("a chave da faixa é LP×temperatura real, a mesma do Ing. Únicos (`addUniqueToLp`)", () => {
+    const inicio = posicaoDepoisDe(ROTA_DAS_FAIXAS, "somarFaixasPorChave(contagem.porAnuncio,");
+    const corpoDaChave = blocoBalanceado(ROTA_DAS_FAIXAS, ROTA_DAS_FAIXAS.indexOf("{", inicio));
+    const chaveDaRota = expressaoDaRota(
+      ["campaignByAdId", "lpAndTempFromCampaignName"],
+      ROTA_DAS_FAIXAS.slice(inicio, corpoDaChave.fim),
+    );
+    const campaignByAdId = new Map([
+      ["111", "cap-lpa-hot"],
+      ["112", "cap-lpa-cold"],
+      ["222", "cap-lpb-cold"],
+      ["333", "cap-lpc-sem-temperatura"],
+    ]);
+    const chave = chaveDaRota(campaignByAdId, lpAndTempFromCampaignName) as (adId: string) => string | null;
+    expect(chave("111")).toBe("LPA__hot");
+    expect(chave("112")).toBe("LPA__cold");
+    expect(chave("222")).toBe("LPB__cold");
+    expect(chave("333")).toBe("LPC__unknown");
+    expect(chave("999")).toBeNull(); // anúncio fora da etapa: fora das faixas, como no Ing. Únicos
+
+    // E é a chave do Ing. Únicos: a mesma montagem de `addUniqueToLp`.
+    expect(ROTA_DAS_FAIXAS).toMatch(
+      /const \{ lpName, temperature \} = lpAndTempFromCampaignName\(campaignName\);\s*const key = `\$\{lpName\}__\$\{temperature\}`;\s*const agg = salesUniqueByLp\.get\(key\)/,
+    );
+  });
+
+  // Mutação M1: sem `agg.faixas = { ...f }`, o `lpBreakdown` sai sem faixas e a web antiga mostra 0.
+  it("o `lpBreakdown` recebe as faixas na linha da chave, em cópia, sem criar linha nova", () => {
+    const inicio = ROTA_DAS_FAIXAS.indexOf("for (const [key, f] of faixasPorChaveDeLp)");
+    expect(inicio).toBeGreaterThan(-1);
+    const laco = blocoBalanceado(ROTA_DAS_FAIXAS, ROTA_DAS_FAIXAS.indexOf("{", inicio));
+    const rodar = compilarTrecho(["lpBreakdownMap", "faixasPorChaveDeLp"], ROTA_DAS_FAIXAS.slice(inicio, laco.fim), "");
+
+    const lpaHot: { lpName: string; ingressosUnicos: number; faixas?: FaixasDaLinha } = { lpName: "LPA", ingressosUnicos: 3 };
+    const lpbCold: { lpName: string; ingressosUnicos: number; faixas?: FaixasDaLinha } = { lpName: "LPB", ingressosUnicos: 2 };
+    const lpBreakdownMap = new Map([
+      ["LPA__hot", lpaHot],
+      ["LPB__cold", lpbCold],
+    ]);
+    const faixasDaLpaHot: FaixasDaLinha = { ab: 1, c: 0, d: 1 };
+    rodar(lpBreakdownMap, new Map([["LPA__hot", faixasDaLpaHot], ["LPZ__cold", { ab: 1, c: 0, d: 0 }]]));
+
+    expect(lpaHot.faixas).toEqual({ ab: 1, c: 0, d: 1 });
+    expect(lpaHot.faixas).not.toBe(faixasDaLpaHot);
+    expect(lpbCold.faixas).toBeUndefined();
+    expect([...lpBreakdownMap.keys()]).toEqual(["LPA__hot", "LPB__cold"]);
   });
 });
