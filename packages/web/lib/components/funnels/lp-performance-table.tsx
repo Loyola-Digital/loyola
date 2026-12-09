@@ -16,7 +16,10 @@
  * API anterior (rótulos "LPA"), a tabela é a de antes, com o lápis.
  */
 
-import { MENSAGEM_SEM_CONSOLIDADA } from "@loyola-x/shared/src/taxa-conversao-lp";
+import {
+  mensagemDaConsolidada,
+  type TxConvConsolidada,
+} from "@loyola-x/shared/src/taxa-conversao-lp";
 import React, { useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -82,6 +85,12 @@ import {
   type ColunaDeFaixa,
   type FaixasPorLpDaEtapa,
 } from "@/lib/utils/faixas-por-lp";
+import {
+  consolidadaDaLinhaDeLp,
+  consolidadaDoTotalDeLps,
+  type EstadoDasVisitasPorPagina,
+  type FiltrosDaConsolidada,
+} from "@/lib/utils/consolidada-por-lp";
 
 /** Story 18.60: inteiro pt-BR para colunas de contagem (Ing. Únicos/Totais, LP View). */
 function formatInt(value: number | null | undefined): string {
@@ -142,7 +151,17 @@ interface LpPerformanceTableProps {
    * sem o campo (API anterior ao contrato 70) → "—" com o aviso de API atrás.
    */
   faixasPorLp?: FaixasPorLpDaEtapa | null;
+  /**
+   * Story 18.110: os visitantes de cada LP (Plausible) para a Tx Conv.
+   * Consolidada. Ausente = a tela não lê as visitas (a célula fica "pendente").
+   */
+  visitasDasLps?: EstadoDasVisitasPorPagina;
+  /** Story 18.110 (C4 do @po): Hot/Cold e Vídeo/Estático da seção — as visitas não se separam por eles. */
+  filtrosDaConsolidada?: FiltrosDaConsolidada;
 }
+
+/** Story 18.110: a tela que não passa as visitas segue com o "pendente" da 18.91. */
+const VISITAS_PENDENTES: EstadoDasVisitasPorPagina = { tipo: "sem", motivo: "pendente" };
 
 /**
  * Story 18.58: explicação de cálculo/fonte de cada coluna (tooltip do header).
@@ -165,10 +184,11 @@ const COLUMN_TOOLTIPS = {
   // Story 18.91: as duas taxas da LP (fórmula única em shared/taxa-conversao-lp).
   txConvMidiaPagaPaid: "(Ingressos Únicos da LP ÷ LP View da LP) × 100",
   txConvMidiaPagaFree: "(Leads da LP ÷ LP View da LP) × 100",
+  // Story 18.110 (AC3, opção A do gestor): o numerador é o que a linha já mostra.
   txConvConsolidadaPaid:
-    "(Ingressos únicos da LP, todas as origens ÷ usuários únicos nas páginas da LP no GA4/Plausible) × 100",
+    "(Ingressos únicos atribuídos à LP pelo anúncio (co=) ÷ todos os visitantes únicos da LP (Plausible)) × 100. Ingresso orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas",
   txConvConsolidadaFree:
-    "(Leads da LP, todas as origens ÷ usuários únicos nas páginas da LP no GA4/Plausible) × 100",
+    "(Leads atribuídos à LP pelo anúncio ÷ todos os visitantes únicos da LP (Plausible)) × 100. Lead orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas",
   roas: "Fat. Total ÷ Investimento",
   // Story 18.60 (Captação Paga)
   ingressosUnicos: "Compradores únicos de ingresso da LP (dedup por email, sem order bump), atribuídos via co= da venda → campanha da LP",
@@ -316,6 +336,8 @@ type LpComputedRow = {
   /** Story 18.97. */
   status?: "active" | "paused" | "unknown";
   campanhasAtivas?: string[];
+  /** Story 18.110: a Consolidada da linha, com o motivo quando não há número. */
+  consolidada: TxConvConsolidada;
 };
 
 /** Story 18.97 (AC4): Ativo primeiro, depois Pausado; "—" fica no fim. */
@@ -355,12 +377,24 @@ export function StatusDaLp({ status, campanhasAtivas }: { status?: "active" | "p
 /**
  * Story 18.91: a Consolidada sem número mostra "—" com o motivo no tooltip —
  * nunca 0% (AC4). As demais colunas saem como antes.
+ * Story 18.110: o motivo é o do caso (`mensagemDaConsolidada`, com o `detalhe`).
  */
-function CelulaDeTaxa({ chave, valor, kind }: { chave: LpSortKey; valor: number | null; kind: LpColKind }) {
-  if (chave === "txConvConsolidada" && valor === null) {
+function CelulaDeTaxa({
+  chave,
+  valor,
+  kind,
+  consolidada,
+}: {
+  chave: LpSortKey;
+  valor: number | null;
+  kind: LpColKind;
+  consolidada?: TxConvConsolidada;
+}) {
+  if (chave === "txConvConsolidada") {
+    const taxa = consolidada ?? { valor: null, motivo: "pendente" as const };
     return (
-      <span className="cursor-help text-muted-foreground" title={MENSAGEM_SEM_CONSOLIDADA.pendente}>
-        —
+      <span className={taxa.motivo ? "cursor-help text-muted-foreground" : undefined} title={mensagemDaConsolidada(taxa)}>
+        {formatCell(taxa.valor, kind)}
       </span>
     );
   }
@@ -769,6 +803,8 @@ export function LpPerformanceTable({
   taxaAntiga = false,
   vendasPorLp,
   faixasPorLp,
+  visitasDasLps = VISITAS_PENDENTES,
+  filtrosDaConsolidada,
 }: LpPerformanceTableProps) {
   const isPaid = stageType === "paid";
   // Story 18.104 (AC3): sem atribuição, venda é "—" (a Gratuita não tem coluna de venda).
@@ -846,8 +882,18 @@ export function LpPerformanceTable({
             lpViews: row.lpViews,
             leads: row.leads ?? 0,
           });
+      // Story 18.110 (AC3): o numerador é o que a linha mostra — "Ing. Únicos"
+      // na Paga (sem atribuição de venda não há número), "Leads" na Gratuita.
+      const consolidada = consolidadaDaLinhaDeLp({
+        lpKey: row.lpKey,
+        resultado: isPaid ? (motivoSemVendas ? null : (row.ingressosUnicos ?? 0)) : (row.leads ?? 0),
+        motivoSemResultado: motivoSemVendas,
+        estado: visitasDasLps,
+        filtros: filtrosDaConsolidada,
+      });
       return {
         lpName: row.lpName,
+        consolidada,
         leadsFonte: row.leadsFonte,
         lpKey: row.lpKey,
         url: row.url,
@@ -865,8 +911,8 @@ export function LpPerformanceTable({
           cplPagoUnico: m.cplPagoUnico ?? null,
           txConv: m.txConv,
           txConvMidiaPaga: m.txConvMidiaPaga,
-          // Fatia A da 18.91: as visitas por LP ainda não chegam (GA4/Plausible fora).
-          txConvConsolidada: null,
+          // Story 18.110: visitantes únicos da LP no Plausible (o "—" leva o motivo).
+          txConvConsolidada: consolidada.valor,
           cpm: m.cpm,
           cpc: m.cpc,
           ctr: m.ctr,
@@ -890,7 +936,7 @@ export function LpPerformanceTable({
       const bv = b.values[sortCol] ?? 0;
       return sortDir === "asc" ? av - bv : bv - av;
     });
-  }, [rows, isPaid, sortCol, sortDir, motivoSemVendas, mostrarFaixas, motivoFaixas]);
+  }, [rows, isPaid, sortCol, sortDir, motivoSemVendas, mostrarFaixas, motivoFaixas, visitasDasLps, filtrosDaConsolidada]);
 
   // Story 18.62: linha "Total" no rodapé. Aditivas = soma dos inputs crus de
   // TODAS as `rows` (não `sortedRows` → imune ao sort, AC4); derivadas =
@@ -953,7 +999,8 @@ export function LpPerformanceTable({
       cplPagoUnico: m.cplPagoUnico ?? null,
       txConv: m.txConv,
       txConvMidiaPaga: m.txConvMidiaPaga,
-      // AC5: o total usará os usuários únicos do período, nunca a soma das LPs.
+      // Story 18.110 (AC4): a Consolidada do Total vem de `consolidadaDoTotal`
+      // (visitantes do CONJUNTO das LPs, nunca a soma das linhas).
       txConvConsolidada: null,
       cpm: m.cpm,
       cpc: m.cpc,
@@ -968,6 +1015,24 @@ export function LpPerformanceTable({
       ...(mostrarFaixas ? valoresDasFaixas(somarFaixas(rows), motivoFaixas) : SEM_FAIXAS),
     }, motivoSemVendas);
   }, [rows, isPaid, motivoSemVendas, mostrarFaixas, motivoFaixas]);
+
+  // Story 18.110 (AC4): resultado do Total ÷ visitantes únicos do conjunto das
+  // LPs visíveis — consulta própria na API, nunca a soma das linhas.
+  const consolidadaDoTotal: TxConvConsolidada = useMemo(
+    () =>
+      consolidadaDoTotalDeLps({
+        lpKeys: rows.map((r) => r.lpKey),
+        resultado: isPaid
+          ? motivoSemVendas
+            ? null
+            : rows.reduce((s, r) => s + (r.ingressosUnicos ?? 0), 0)
+          : rows.reduce((s, r) => s + (r.leads ?? 0), 0),
+        motivoSemResultado: motivoSemVendas,
+        estado: visitasDasLps,
+        filtros: filtrosDaConsolidada,
+      }),
+    [rows, isPaid, motivoSemVendas, visitasDasLps, filtrosDaConsolidada],
+  );
 
   if (isLoading) {
     return <div className="p-4 text-center text-gray-500">Carregando...</div>;
@@ -1097,7 +1162,12 @@ export function LpPerformanceTable({
                           motivo={motivoFaixas}
                         />
                       ) : (
-                        <CelulaDeTaxa chave={col.key} valor={row.values[col.key]} kind={col.kind} />
+                        <CelulaDeTaxa
+                          chave={col.key}
+                          valor={row.values[col.key]}
+                          kind={col.kind}
+                          consolidada={row.consolidada}
+                        />
                       )}
                     </TableCell>
                   ))}
@@ -1158,7 +1228,12 @@ export function LpPerformanceTable({
                       ehTotal
                     />
                   ) : (
-                    <CelulaDeTaxa chave={col.key} valor={totalsRow[col.key]} kind={col.kind} />
+                    <CelulaDeTaxa
+                      chave={col.key}
+                      valor={totalsRow[col.key]}
+                      kind={col.kind}
+                      consolidada={consolidadaDoTotal}
+                    />
                   )}
                 </TableCell>
               ))}

@@ -25,7 +25,39 @@
 /** Por que não há visitas para a Consolidada (o subconjunto que a API decide). */
 export type MotivoDasVisitas = "sem_fonte" | "ga4_pendente" | "sem_filtro" | "erro";
 
-/** O corpo de `GET …/stages/:stageId/visitas-da-lp` (contrato 68). */
+/**
+ * Story 18.110 — por que NENHUMA LP da tabela tem visitas (o `sem_filtro` não
+ * entra: a linha tem o próprio caminho e não depende do filtro da etapa).
+ */
+export type MotivoDasPaginas = "sem_fonte" | "ga4_pendente" | "erro";
+
+/**
+ * Story 18.110 — uma LP da tabela "Desempenho de Testes de LPs". `lpKey` volta
+ * igual à que a web mandou (é por ela que a linha casa).
+ */
+export type VisitasDaPagina =
+  | { lpKey: string; caminho: string; visitantes: number }
+  /** A LP está em outro domínio: o Plausible do projeto não a mede. */
+  | { lpKey: string; motivo: "fora_do_site"; host: string };
+
+/** Story 18.110 — o bloco `paginas` (só quando o pedido traz `paginas`). */
+export interface PaginasDaLp {
+  /** O domínio que o Plausible do projeto mede; `null` sem Plausible. */
+  site: string | null;
+  motivo?: MotivoDasPaginas;
+  erro?: string;
+  /** Uma entrada por LP pedida, na ordem do pedido. Vazia com `motivo`. */
+  porPagina: VisitasDaPagina[];
+  /**
+   * Visitantes únicos do CONJUNTO dos caminhos — consulta própria, nunca a soma
+   * das LPs (a mesma pessoa vê a A e a B). `null` sem caminho para contar ou
+   * quando a consulta do conjunto falhou (`erroConjunto`).
+   */
+  conjunto: number | null;
+  erroConjunto?: string;
+}
+
+/** O corpo de `GET …/stages/:stageId/visitas-da-lp` (contrato 68; `paginas` no 71). */
 export interface RespostaVisitasDaLp {
   desde: string;
   ate: string;
@@ -38,11 +70,57 @@ export interface RespostaVisitasDaLp {
   porDia: { dia: string; visitantes: number }[];
   /** Visitantes únicos da janela inteira (consulta própria, nunca a soma dos dias). */
   periodo: number | null;
+  /**
+   * Story 18.110 (contrato 71) — os visitantes de cada LP da tabela de testes.
+   * Presente em TODA resposta cujo pedido traz `paginas` (mesmo vazio): a web
+   * separa a API antiga pela ausência deste campo, nunca pelos itens.
+   */
+  paginas?: PaginasDaLp;
 }
 
 export type FonteDasVisitas =
   | { tipo: "plausible"; filtro: string }
   | { tipo: "motivo"; motivo: MotivoDasVisitas; erro?: string };
+
+/**
+ * Story 18.110 — a mesma precedência de `decidirFonteDasVisitas`, sem o filtro
+ * da etapa: cada LP da tabela já é um caminho exato.
+ */
+export function decidirFonteDasPaginas(entrada: {
+  temSitePlausible: boolean;
+  temInstanciaPlausible: boolean;
+  temGa4: boolean;
+}): { tipo: "plausible" } | { tipo: "motivo"; motivo: MotivoDasPaginas; erro?: string } {
+  const fonte = decidirFonteDasVisitas({ ...entrada, filtro: "-" });
+  if (fonte.tipo === "plausible") return { tipo: "plausible" };
+  const motivo = fonte.motivo as MotivoDasPaginas;
+  return fonte.erro ? { tipo: "motivo", motivo, erro: fonte.erro } : { tipo: "motivo", motivo };
+}
+
+/** Host sem `www.` e sem ponto final, em minúsculas (a mesma regra de `normalizeLpUrl`). */
+function hostComparavel(host: string): string {
+  return host.trim().toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+}
+
+/**
+ * Story 18.110 (AC2) — do `lpKey` da linha (`host/caminho`, sem protocolo) ao
+ * caminho da página no Plausible. O host é descartado (o `event:page` é só o
+ * caminho), a query string, o fragmento e a barra final saem. Se o host não for
+ * o do site do Plausible, a LP fica fora (`fora_do_site`): contar o caminho no
+ * site errado daria o número de OUTRA página com o mesmo nome.
+ */
+export function caminhoDaLpKey(
+  lpKey: string,
+  site: string,
+): { tipo: "ok"; caminho: string } | { tipo: "fora_do_site"; host: string } {
+  const semEsquema = lpKey.trim().replace(/^https?:\/\//i, "");
+  const barra = semEsquema.indexOf("/");
+  const host = barra === -1 ? semEsquema : semEsquema.slice(0, barra);
+  const resto = barra === -1 ? "/" : semEsquema.slice(barra);
+  if (hostComparavel(host) !== hostComparavel(site)) return { tipo: "fora_do_site", host: host.toLowerCase() };
+  const limpo = resto.split("?")[0]!.split("#")[0]!.replace(/\/+$/, "");
+  return { tipo: "ok", caminho: limpo || "/" };
+}
 
 /** Qual fonte usar — ou por que não há nenhuma. */
 export function decidirFonteDasVisitas(entrada: {

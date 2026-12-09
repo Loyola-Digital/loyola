@@ -240,7 +240,10 @@ describe("Story 18.91 — o fio das telas (gate @qa TEST-001)", () => {
   });
 
   it("Testes de LPs: a Consolidada sem número mostra o motivo no tooltip", () => {
-    expect(tabelaLps).toContain('if (chave === "txConvConsolidada" && valor === null) {');
-    expect(tabelaLps).toContain("title={MENSAGEM_SEM_CONSOLIDADA.pendente}");
+    // Story 18.110 (AC10 h): o motivo é o do caso (com o `detalhe`), não mais o
+    // "pendente" fixo — as visitas por LP chegam pelo Plausible.
+    expect(tabelaLps).toContain('if (chave === "txConvConsolidada") {');
+    expect(tabelaLps).toContain("title={mensagemDaConsolidada(taxa)}");
+    expect(tabelaLps).not.toContain("title={MENSAGEM_SEM_CONSOLIDADA.pendente}");
   });
 });

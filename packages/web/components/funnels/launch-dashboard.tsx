@@ -85,7 +85,8 @@ import { txConvMidiaPaga } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { deveMostrarDadosDiarios } from "@/lib/utils/dados-diarios-visivel";
 import { useSurveyAggregation } from "@/lib/hooks/use-survey-aggregation";
 import { useFaixasPorDia } from "@/lib/hooks/use-faixas-por-dia";
-import { useVisitasDaLp } from "@/lib/hooks/use-visitas-da-lp";
+import { useVisitasDaLp, useVisitasDasLps } from "@/lib/hooks/use-visitas-da-lp";
+import { lpKeysDasVisitas } from "@/lib/utils/consolidada-por-lp";
 import { aplicarVisitasNaDadosDiarios, consolidadaComVendas, consolidadaDoPeriodo } from "@/lib/utils/visitas-da-lp";
 import { deveMostrarColunasDeFaixa, estadoNaEtapa } from "@/lib/utils/faixas-por-dia";
 import { useStageSalesData } from "@/lib/hooks/use-stage-sales-data";
@@ -1850,6 +1851,23 @@ function LpPerformanceSection({
     midiaFilter,
   });
 
+  // Story 18.110: os visitantes de cada LP (Plausible) para a Consolidada. Só
+  // com os dois filtros em Todos — Hot/Cold e Vídeo/Estático recortam o
+  // resultado, não as visitas (AC6), e a tabela mostra o motivo sem consultar.
+  const filtrosDaConsolidada = useMemo(
+    () => ({ publico: publicoFilter, midia: midiaFilter }),
+    [publicoFilter, midiaFilter],
+  );
+  const lpKeysDaConsolidada = useMemo(() => lpKeysDasVisitas(lps), [lps]);
+  const visitasDasLps = useVisitasDasLps(
+    projectId,
+    funnelId,
+    stageId,
+    days,
+    lpKeysDaConsolidada,
+    publicoFilter === "todos" && midiaFilter === "todos",
+  );
+
   // Mini-funil por LP: lê todas as planilhas do funil, então só busca depois que
   // alguém expande a primeira linha.
   const [funilPedido, setFunilPedido] = useState(false);
@@ -1918,6 +1936,9 @@ function LpPerformanceSection({
           vendasPorLp={vendasPorLp}
           // Story 18.107: Faixa A+B / C / D por LP (só a Paga mostra).
           faixasPorLp={faixasPorLp}
+          // Story 18.110: a Consolidada por LP (visitas do Plausible + filtros da seção).
+          visitasDasLps={visitasDasLps}
+          filtrosDaConsolidada={filtrosDaConsolidada}
           isLoading={false}
           lpLinks={lpLinks}
           onSaveLpLink={handleSaveLpLink}

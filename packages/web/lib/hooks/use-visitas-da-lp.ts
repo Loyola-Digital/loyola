@@ -17,6 +17,11 @@ import {
   type EstadoDasVisitas,
   type RespostaVisitasDaLp,
 } from "@/lib/utils/visitas-da-lp";
+import {
+  caminhoDaConsultaDasLps,
+  estadoDasVisitasPorPagina,
+  type EstadoDasVisitasPorPagina,
+} from "@/lib/utils/consolidada-por-lp";
 
 export function useVisitasDaLp(
   projectId: string,
@@ -52,4 +57,53 @@ export function useVisitasDaLp(
       pedida,
     });
   }, [stageId, consulta.isLoading, consulta.data, erro, pedida]);
+}
+
+/**
+ * Story 18.110 — visitantes de cada LP da tabela "Desempenho de Testes de LPs"
+ * e do conjunto delas (Tx Conv. Consolidada por LP).
+ *
+ * Mesma rota e mesma janela da `useVisitasDaLp`, com as `lpKey` das linhas em
+ * `paginas` (repetido). `habilitado = false` (modo rótulo, filtro Hot/Cold ou
+ * Vídeo/Estático ligado, nenhuma página) não consulta: a tabela já mostra o
+ * motivo sem precisar das visitas. Sem `refetchInterval`; a API guarda 10 min.
+ */
+export function useVisitasDasLps(
+  projectId: string,
+  funnelId: string,
+  stageId: string | null | undefined,
+  days: number,
+  lpKeys: readonly string[],
+  habilitado: boolean,
+): EstadoDasVisitasPorPagina {
+  const apiClient = useApiClient();
+  const ate = hojeDoNavegador();
+  const pedida = useMemo(() => janelaPedida(days, ate), [days, ate]);
+  const ativo = habilitado && !!stageId && lpKeys.length > 0;
+
+  const consulta = useQuery({
+    queryKey: ["visitas-da-lp", "paginas", projectId, funnelId, stageId, days, ate, lpKeys.join("\n")],
+    queryFn: () =>
+      apiClient<RespostaVisitasDaLp>(
+        caminhoDaConsultaDasLps({ projectId, funnelId, stageId: stageId!, days, ate, lpKeys }),
+      ),
+    enabled: ativo,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+
+  const erro = consulta.error as (Error & { status?: number }) | null;
+  return useMemo<EstadoDasVisitasPorPagina>(
+    () =>
+      // Desabilitado: a tabela decide pelo motivo da linha (sem_url, filtro…).
+      !ativo
+        ? { tipo: "carregando" }
+        : estadoDasVisitasPorPagina({
+            carregando: consulta.isLoading,
+            dados: consulta.data,
+            erro: erro ? { status: erro.status ?? 0, mensagem: erro.message } : null,
+            pedida,
+          }),
+    [ativo, consulta.isLoading, consulta.data, erro, pedida],
+  );
 }

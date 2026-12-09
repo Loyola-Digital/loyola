@@ -815,4 +815,19 @@
 // para `:v10`. Só contagens — nenhum e-mail, telefone ou nome. A Gratuita fica
 // para a fatia seguinte (`estado: "nao_se_aplica"`). A Story 18.106 levou a v69
 // no merge (#1113), então esta é a próxima livre. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 70;
+//
+// v71 (Story 18.110 — Tx Conv. Consolidada por LP na tabela "Desempenho de
+// Testes de LPs"; sem migration): `GET …/stages/:stageId/visitas-da-lp` aceita
+// `paginas` (repetido: as `lpKey` host/caminho das linhas da tabela) e, quando o
+// pedido o traz (mesmo vazio), responde o bloco aditivo `paginas: { site,
+// motivo?, erro?, porPagina: ({ lpKey, caminho, visitantes } | { lpKey, motivo:
+// "fora_do_site", host })[], conjunto: number | null, erroConjunto? }`. Os
+// visitantes de cada LP vêm do breakdown `event:page` do Plausible com o caminho
+// EXATO (com e sem barra final; nunca `contains`); `conjunto` são os visitantes
+// únicos da lista inteira (consulta própria, nunca a soma das LPs). `motivo`:
+// `sem_fonte`, `ga4_pendente`, `erro` (o `sem_filtro` não se aplica). Sem
+// `paginas` no pedido a resposta é a da v68. A web separa a API antiga pela
+// ausência do bloco `paginas` no topo (nunca pelos itens): sem ele, a
+// Consolidada das LPs mostra "—" com o aviso de API atrás. Só contagens. A Story
+// 18.107 levou a v70, então esta é a próxima livre. `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 71;
