@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MENSAGEM_SEM_CONSOLIDADA } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { LpPerformanceTable } from "@/lib/components/funnels/lp-performance-table";
+import { useVisitasDasLps } from "@/lib/hooks/use-visitas-da-lp";
 import type { EstadoDasVisitasPorPagina } from "@/lib/utils/consolidada-por-lp";
 import { CHAVE_SEM_LINK, ROTULO_SEM_LINK, type LpRow } from "@/lib/utils/lps-do-lancamento";
 import { MOTIVO_SEM_VENDAS_POR_LP, type VendasPorLpDaEtapa } from "@/lib/utils/vendas-por-lp";
@@ -14,7 +17,13 @@ import { MOTIVO_SEM_VENDAS_POR_LP, type VendasPorLpDaEtapa } from "@/lib/utils/v
  * `lib/utils/__tests__/consolidada-por-lp-18110.test.ts`; aqui, o fio. Cada caso
  * diz a mutação que o derruba.
  */
-afterEach(cleanup);
+const { apiClient } = vi.hoisted(() => ({ apiClient: vi.fn() }));
+vi.mock("@/lib/hooks/use-api-client", () => ({ useApiClient: () => apiClient }));
+
+afterEach(() => {
+  cleanup();
+  apiClient.mockReset();
+});
 
 const SITE = "lps.danilogato.com.br";
 const LP_A = `${SITE}/dg-pg06-captura-a`;
@@ -167,5 +176,67 @@ describe("Story 18.110 — a Consolidada por LP na tabela", () => {
     const t = th.getAttribute("title") ?? "";
     expect(t).toMatch(/ingressos únicos atribuídos à LP pelo anúncio \(co=\) ÷ todos os visitantes únicos da LP \(Plausible\)/i);
     expect(t).toMatch(/soma das LPs fica abaixo da Consolidada da Dados diários/);
+  });
+});
+
+// QA fix 1 (TEST-001): na tela as linhas chegam ANTES das visitas. Só a prop
+// `visitasDasLps` muda no `rerender`; linhas, vendas e filtros são os mesmos
+// objetos, então nada além dela pode refazer os memos.
+describe("Story 18.110 — as visitas chegam depois das linhas", () => {
+  const tabela = (visitas: EstadoDasVisitasPorPagina) => (
+    <LpPerformanceTable rows={LINHAS} stageType="paid" vendasPorLp={VENDAS_OK} visitasDasLps={visitas} filtrosDaConsolidada={TODOS} />
+  );
+
+  // Mutação WQ3: memo das linhas sem `visitasDasLps` nas dependências.
+  it("as linhas saem de '—' para o número", () => {
+    const { container, rerender } = render(tabela({ tipo: "carregando" }));
+    expect(celulasDaConsolidada(container).corpo.map((td) => td.textContent)).toEqual(["—", "—", "—"]);
+    rerender(tabela(VISITAS));
+    expect(celulasDaConsolidada(container).corpo.map((td) => td.textContent)).toEqual(["4.00%", "4.00%", "—"]);
+  });
+
+  // Mutação WQ4: memo do Total sem `visitasDasLps` nas dependências.
+  it("o Total sai de '—' para o número", () => {
+    const { container, rerender } = render(tabela({ tipo: "carregando" }));
+    expect(celulasDaConsolidada(container).total.textContent).toBe("—");
+    rerender(tabela(VISITAS));
+    expect(celulasDaConsolidada(container).total.textContent).toBe("5.83%");
+  });
+});
+
+describe("Story 18.110 — useVisitasDasLps", () => {
+  // Mutação WQ2: queryKey sem as `lpKeys` → o Total segue com o conjunto antigo.
+  it("outra lista de LPs (correção manual) → consulta nova, com o conjunto da lista nova", async () => {
+    apiClient.mockImplementation(async (caminho: string) => {
+      const q = new URL(caminho, "https://api.exemplo").searchParams;
+      const lpKeys = q.getAll("paginas");
+      const ate = q.get("ate")!;
+      return {
+        desde: ate, // days = 1: a janela é o próprio dia
+        ate,
+        fonte: "plausible",
+        porDia: [],
+        periodo: 1,
+        paginas: {
+          site: SITE,
+          porPagina: lpKeys.map((lpKey) => ({ lpKey, caminho: "/x", visitantes: 100 })),
+          conjunto: lpKeys.length === 1 ? 100 : 120,
+        },
+      };
+    });
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result, rerender, unmount } = renderHook(
+      ({ lpKeys }: { lpKeys: string[] }) => useVisitasDasLps("p1", "f1", "s1", 1, lpKeys, true),
+      { wrapper, initialProps: { lpKeys: [LP_A] } },
+    );
+    await waitFor(() => expect(result.current).toMatchObject({ tipo: "ok", conjunto: 100 }));
+    rerender({ lpKeys: [LP_A, LP_B] });
+    await waitFor(() => expect(result.current).toMatchObject({ tipo: "ok", conjunto: 120 }));
+    expect(apiClient).toHaveBeenCalledTimes(2);
+    unmount();
+    client.clear();
   });
 });
