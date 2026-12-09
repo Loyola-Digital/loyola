@@ -9,6 +9,7 @@ import { syncLeadOrigin } from "../services/lead-origin-sync.js";
 import { syncSurvey } from "../services/survey-aggregation.js";
 import { syncSalesDaily } from "../services/sales-daily-sync.js";
 import { syncCrossLaunch } from "../services/cross-launch-sync.js";
+import { runMetaBillingAlerts } from "../services/meta-billing-alerts.js";
 
 /** ms até a próxima ocorrência de `hour:00:00` no horário local. */
 function msUntilNextRun(hour: number): number {
@@ -155,6 +156,27 @@ export default fp(async function metaPerfSchedulerPlugin(fastify) {
         );
       } catch (err) {
         fastify.log.error(err, "[meta-perf:intraday] falhou");
+      }
+
+      // Story 52.1 — o aviso de pagamento travado pega carona AQUI, e não num
+      // agendador próprio: é o ciclo que já olha estas mesmas contas de 15 em 15
+      // minutos. Fora do try de cima de propósito — o aviso roda mesmo quando o
+      // sync de performance falha (conta com pagamento travado é justamente uma
+      // das razões pelas quais ele falha), e falhar aqui não derruba o ciclo.
+      try {
+        const alertas = await runMetaBillingAlerts(fastify);
+        if (alertas.alertasEnviados > 0 || alertas.erros.length > 0) {
+          fastify.log.info(
+            {
+              contasChecadas: alertas.contasChecadas,
+              alertasEnviados: alertas.alertasEnviados,
+              erros: alertas.erros,
+            },
+            "[meta-billing] ciclo concluído",
+          );
+        }
+      } catch (err) {
+        fastify.log.error(err, "[meta-billing] falhou");
       } finally {
         intradayRunning = false;
       }

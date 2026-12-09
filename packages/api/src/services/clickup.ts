@@ -34,6 +34,8 @@ interface ClickUpService {
   // ---- Story 38.3: chat (API v3) + membros — alerta de pagamentos ----
   /** Canais de chat do workspace (só type CHANNEL). */
   getChatChannels(): Promise<Array<{ id: string; name: string }>>;
+  /** Story 52.1: o canal de DM com uma pessoa (idempotente). */
+  getDirectMessageChannel(userId: string): Promise<string>;
   /**
    * Envia mensagem markdown num canal. A API de chat NÃO suporta menção
    * inline no texto (feature request aberta) — a notificação real vem de
@@ -436,6 +438,28 @@ export default fp(async function clickupService(fastify) {
     return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   }
 
+  /**
+   * Story 52.1 — o canal de DM com uma pessoa.
+   *
+   * `getChatChannels` acima não serve: ele filtra `type === "CHANNEL"` de
+   * propósito (o seletor da tela lista canais, não conversas privadas). Este
+   * endpoint é **idempotente** — devolve o DM que já existe em vez de criar um
+   * segundo (medido em 09/12/2026: devolveu um canal de fevereiro).
+   *
+   * ⚠️ A mensagem chega como vinda do DONO DO TOKEN, não de um bot: o token do
+   * ClickUp é pessoal. Quem recebe vê o nome de quem cadastrou a chave.
+   */
+  async function getDirectMessageChannel(userId: string): Promise<string> {
+    const teamId = await resolveTeamId();
+    const data = await fetchApiV3<{ data?: { id?: string } }>(
+      `/workspaces/${teamId}/chat/channels/direct_message`,
+      { method: "POST", body: JSON.stringify({ user_ids: [Number(userId)] }) },
+    );
+    const id = data.data?.id;
+    if (!id) throw new Error(`ClickUp nao devolveu canal de DM para o usuario ${userId}`);
+    return id;
+  }
+
   async function sendChatMessage(
     channelId: string,
     content: string,
@@ -545,6 +569,7 @@ export default fp(async function clickupService(fastify) {
     updateTask,
     getListStatuses,
     getChatChannels,
+    getDirectMessageChannel,
     sendChatMessage,
     getWorkspaceMembers,
     getChatChannelMessages,
