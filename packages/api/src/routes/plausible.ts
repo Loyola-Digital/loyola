@@ -560,11 +560,13 @@ export default fp(async function plausibleRoutes(fastify) {
       ...new Set(decididas.flatMap((d) => (d.c.tipo === "ok" ? [d.c.caminho] : []))),
     ].sort();
     const montar = (porCaminho: ReadonlyMap<string, number>): VisitasDaPagina[] =>
-      decididas.map(({ lpKey, c }) =>
-        c.tipo === "ok"
-          ? { lpKey, caminho: c.caminho, visitantes: porCaminho.get(c.caminho) ?? 0 }
-          : { lpKey, motivo: "fora_do_site" as const, host: c.host },
-      );
+      decididas.flatMap(({ lpKey, c }): VisitasDaPagina[] => {
+        if (c.tipo !== "ok") return [{ lpKey, motivo: "fora_do_site", host: c.host }];
+        // Caminho que a v1 não conta exato: a LP sai da lista, e a web mostra "—"
+        // com `erro` ("não trouxe esta LP"). Um 0 aqui seria número inventado.
+        const visitantes = porCaminho.get(c.caminho);
+        return visitantes === undefined ? [] : [{ lpKey, caminho: c.caminho, visitantes }];
+      });
     // Nenhum caminho do site: não há o que consultar (nem conjunto).
     if (caminhos.length === 0) return { site, porPagina: montar(new Map()), conjunto: null };
 
@@ -586,7 +588,7 @@ export default fp(async function plausibleRoutes(fastify) {
         site,
         porPagina: montar(v.porCaminho),
         conjunto: null,
-        erroConjunto: `O Plausible recusou a consulta do conjunto das LPs: ${v.conjunto.erro}`,
+        erroConjunto: `Não foi possível contar o conjunto das LPs: ${v.conjunto.erro}`,
       };
     } catch (err) {
       a.log.warn({ err, stageId: a.stageId }, "[plausible] visitas por página falhou");

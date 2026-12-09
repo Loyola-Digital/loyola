@@ -1402,7 +1402,11 @@ export async function visitantesDaLp(
 /** Visitantes únicos por caminho exato e do conjunto dos caminhos. */
 export interface VisitantesPorPagina {
   apiVersion: "v2" | "v1";
-  /** Caminho pedido (sem barra final) → visitantes únicos da página. */
+  /**
+   * Caminho pedido (sem barra final) → visitantes únicos da página. Na v1, o
+   * caminho que o filtro não expressa exato (`RESERVADO_NO_FILTRO_V1`) fica
+   * AUSENTE: não foi contado, o que é diferente de 0 visitante.
+   */
   porCaminho: Map<string, number>;
   /**
    * Visitantes únicos do CONJUNTO — consulta própria com a lista inteira, nunca
@@ -1454,12 +1458,28 @@ export function visitantesDosCaminhos(
   return r;
 }
 
+/** O texto de uma chamada que LANÇOU (timeout, rede), para o `{ erro }` do conjunto. */
+function textoDaExcecao(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : "o Plausible não respondeu";
+}
+
+/**
+ * O que o filtro em texto da v1 lê como sintaxe, e não como parte do caminho:
+ * `|` (OU), `;` (outro filtro), `*` (curinga, medido na instância), `\` (escape)
+ * e os operadores `==`/`!=`. Um caminho com isso poderia contar mais páginas do
+ * que a dele, então não vai para a v1. A v2 manda a lista em JSON: lá é literal.
+ */
+const RESERVADO_NO_FILTRO_V1 = /[|;*\\]|[!=]=/;
+
 /**
  * Visitantes únicos de cada caminho e do conjunto, na janela. Duas consultas
  * com o MESMO filtro (`is event:page` com as grafias de todos os caminhos, lista
  * = OU): o breakdown por `event:page` dá as linhas; a mesma consulta sem
  * dimensão dá o conjunto. v2 com fallback v1 (`event:page==/a|/a/|/b…`, medido
  * na T0: o `|` da v1 casa exato e devolve os mesmos números da v2).
+ *
+ * Só o breakdown derruba a função. O conjunto que falha, por resposta de erro ou
+ * por exceção (timeout, rede), vira `{ erro }` e as linhas ficam (AC4).
  */
 export async function visitantesPorPagina(
   creds: PlausibleCreds,
@@ -1472,7 +1492,9 @@ export async function visitantesPorPagina(
   const filtros = [["is", "event:page", formas]];
   const [breakdown, conjunto] = await Promise.all([
     consultarV2ComFiltros(creds, siteId, desde, ate, ["visitors"], ["event:page"], filtros),
-    consultarV2ComFiltros(creds, siteId, desde, ate, ["visitors"], [], filtros),
+    consultarV2ComFiltros(creds, siteId, desde, ate, ["visitors"], [], filtros).catch(
+      (err: unknown): RespostaV2 => ({ tipo: "erro", detalhe: textoDaExcecao(err) }),
+    ),
   ]);
   if (breakdown.tipo === "erro") throw new PlausibleErro(breakdown.detalhe);
   if (breakdown.tipo === "ok") {
@@ -1487,24 +1509,41 @@ export async function visitantesPorPagina(
   }
 
   // --- v1 (instância antiga) ---
-  const filtroV1Lista = `&filters=${encodeURIComponent(`event:page==${formas.join("|")}`)}`;
+  const contaveis = caminhos.filter((c) => !RESERVADO_NO_FILTRO_V1.test(c));
+  const foraDaV1 = caminhos.filter((c) => RESERVADO_NO_FILTRO_V1.test(c));
+  // Sem uma das LPs o conjunto sairia menor que o real, e a taxa do Total, maior.
+  const erroForaDaV1 =
+    foraDaV1.length > 0
+      ? { erro: `a API v1 do Plausible não filtra pelo caminho exato de ${foraDaV1.join(", ")}` }
+      : null;
+  if (erroForaDaV1 && contaveis.length === 0) {
+    return { apiVersion: "v1", porCaminho: new Map(), conjunto: erroForaDaV1 };
+  }
+  const formasV1 = [...new Set(contaveis.flatMap((c) => formasDoCaminho(c)))];
+  const filtroV1Lista = `&filters=${encodeURIComponent(`event:page==${formasV1.join("|")}`)}`;
   const base = `site_id=${encodeURIComponent(siteId)}&period=custom&date=${intervalo(desde, ate)}`;
+  const consultarConjuntoV1 = async (): Promise<VisitantesPorPagina["conjunto"]> => {
+    try {
+      const r = await chamar<{ results?: Record<string, { value: number }> }>(
+        creds,
+        `/api/v1/stats/aggregate?${base}&metrics=visitors${filtroV1Lista}`,
+      );
+      return r.ok ? n(r.data.results?.visitors?.value ?? 0) : { erro: mensagemDoPlausible(r.erro, r.status) };
+    } catch (err) {
+      return { erro: textoDaExcecao(err) };
+    }
+  };
   const [breakdownV1, conjuntoV1] = await Promise.all([
     chamar<{ results?: Array<Record<string, unknown>> }>(
       creds,
-      `/api/v1/stats/breakdown?${base}&property=event:page&metrics=visitors&limit=${Math.max(100, formas.length)}${filtroV1Lista}`,
+      `/api/v1/stats/breakdown?${base}&property=event:page&metrics=visitors&limit=${Math.max(100, formasV1.length)}${filtroV1Lista}`,
     ),
-    chamar<{ results?: Record<string, { value: number }> }>(
-      creds,
-      `/api/v1/stats/aggregate?${base}&metrics=visitors${filtroV1Lista}`,
-    ),
+    erroForaDaV1 ?? consultarConjuntoV1(),
   ]);
   if (!breakdownV1.ok) throw new PlausibleErro(mensagemDoPlausible(breakdownV1.erro, breakdownV1.status));
   return {
     apiVersion: "v1",
-    porCaminho: visitantesDosCaminhos(caminhos, paginasDoBreakdownV1(breakdownV1.data.results ?? [])),
-    conjunto: conjuntoV1.ok
-      ? n(conjuntoV1.data.results?.visitors?.value ?? 0)
-      : { erro: mensagemDoPlausible(conjuntoV1.erro, conjuntoV1.status) },
+    porCaminho: visitantesDosCaminhos(contaveis, paginasDoBreakdownV1(breakdownV1.data.results ?? [])),
+    conjunto: conjuntoV1,
   };
 }

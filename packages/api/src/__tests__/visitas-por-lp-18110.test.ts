@@ -10,6 +10,9 @@
  *  (d) a rota: os argumentos que chegam ao Plausible, o bloco `paginas` só
  *      quando pedido, precedência da fonte (sem `sem_filtro`), cache e erro.
  *  (e) o contrato 71.
+ *  QA fix 1: o conjunto que LANÇA (timeout, rede) não derruba as linhas
+ *      (REL-001); caminho com sintaxe do filtro da v1 (SEC-001); janela na
+ *      chave do cache, ramo de erro da etapa e limites do pedido (TEST-001/002).
  *
  * Cada caso diz a mutação que o derruba (Dev Agent Record da story).
  */
@@ -171,6 +174,128 @@ describe("(b) o conjunto (Total) é consulta própria", () => {
   it("breakdown recusado → PlausibleErro, nunca 0 visitante", async () => {
     plausibleFalso(() => ({ status: 401, body: { error: "Invalid API key or site ID" } }));
     await expect(visitantesPorPagina(CREDS, SITE, "2026-12-01", "2026-12-04", ["/a"])).rejects.toThrow(PlausibleErro);
+  });
+});
+
+/** O que o `fetch` lança quando o `AbortSignal.timeout` dispara. */
+const estourou = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+const V2_AUSENTE = { status: 404, body: "not found" };
+
+describe("QA fix 1 (REL-001) — a chamada que LANÇA (timeout, rede)", () => {
+  const consultar = (...caminhos: string[]) =>
+    visitantesPorPagina(CREDS, SITE, "2026-12-01", "2026-12-04", caminhos);
+
+  // Reversão R1: tirar o `.catch` do conjunto na v2 → a função inteira lança.
+  it("v2: só o conjunto lança → linhas com número e conjunto `{ erro }`", async () => {
+    const chamadas = plausibleFalso((c) => {
+      if (dims(c).length === 0) throw estourou();
+      return v2Paginas({ "/a/": 4, "/b/": 6 }, 0)(c);
+    });
+    const r = await consultar("/a", "/b");
+    expect(r).toEqual({
+      apiVersion: "v2",
+      porCaminho: new Map([["/a", 4], ["/b", 6]]),
+      conjunto: { erro: "The operation was aborted due to timeout" },
+    });
+    // A falha do conjunto não é "instância antiga": a v1 não entra.
+    expect(chamadas.filter((c) => c.url.includes("/api/v1/"))).toHaveLength(0);
+  });
+
+  // Reversão R2: tirar o `try/catch` do conjunto na v1.
+  it("v1: só o aggregate lança → linhas com número e conjunto `{ erro }`", async () => {
+    plausibleFalso((c) => {
+      if (c.url.includes("/api/v2/")) return V2_AUSENTE;
+      if (c.url.includes("/stats/aggregate")) throw new TypeError("fetch failed");
+      return { status: 200, body: { results: [{ page: "/a/", visitors: 4 }] } };
+    });
+    expect(await consultar("/a")).toEqual({
+      apiVersion: "v1",
+      porCaminho: new Map([["/a", 4]]),
+      conjunto: { erro: "fetch failed" },
+    });
+  });
+
+  it("v1: o aggregate com erro HTTP segue como `{ erro }` com o texto do Plausible", async () => {
+    plausibleFalso((c) => {
+      if (c.url.includes("/api/v2/")) return V2_AUSENTE;
+      if (c.url.includes("/stats/aggregate")) return { status: 500, body: { error: "timeout no ClickHouse" } };
+      return { status: 200, body: { results: [{ page: "/a/", visitors: 4 }] } };
+    });
+    const r = await consultar("/a");
+    expect(r.porCaminho.get("/a")).toBe(4);
+    expect(r.conjunto).toEqual({ erro: "timeout no ClickHouse" });
+  });
+
+  // O inverso: sem o breakdown não há linha nenhuma, e a falha sobe.
+  it("v2: só o breakdown lança → a função lança, nunca 0 visitante", async () => {
+    plausibleFalso((c) => {
+      if (dims(c).includes("event:page")) throw estourou();
+      return v2Paginas({}, 15)(c);
+    });
+    await expect(consultar("/a")).rejects.toThrow("aborted due to timeout");
+  });
+  it("v1: só o breakdown lança → a função lança, nunca 0 visitante", async () => {
+    plausibleFalso((c) => {
+      if (c.url.includes("/api/v2/")) return V2_AUSENTE;
+      if (c.url.includes("/stats/breakdown")) throw new TypeError("fetch failed");
+      return { status: 200, body: T0_V1_CONJUNTO };
+    });
+    await expect(consultar("/a")).rejects.toThrow("fetch failed");
+  });
+
+  it("v2 ausente no breakdown e conjunto que lança → cai para a v1 do mesmo jeito", async () => {
+    plausibleFalso((c) => {
+      if (c.url.includes("/api/v2/")) {
+        if (dims(c).length === 0) throw estourou();
+        return V2_AUSENTE;
+      }
+      return { status: 200, body: c.url.includes("/stats/breakdown") ? T0_V1_BREAKDOWN : T0_V1_CONJUNTO };
+    });
+    expect(await consultar("/dg-pg06-captura-a")).toEqual({
+      apiVersion: "v1",
+      porCaminho: new Map([["/dg-pg06-captura-a", 4128]]),
+      conjunto: 6995,
+    });
+  });
+});
+
+describe("QA fix 1 (SEC-001) — caminho com sintaxe do filtro da v1", () => {
+  const v1 = (c: Chamada) => {
+    if (c.url.includes("/api/v2/")) return V2_AUSENTE;
+    if (c.url.includes("/stats/breakdown")) return { status: 200, body: { results: [{ page: "/a/", visitors: 4 }] } };
+    return { status: 200, body: { results: { visitors: { value: 999 } } } };
+  };
+  const consultar = (...caminhos: string[]) =>
+    visitantesPorPagina(CREDS, SITE, "2026-12-01", "2026-12-04", caminhos);
+
+  // Mutação S1: mandar o caminho cru → o filtro leva a sintaxe e o conjunto vira 999.
+  it.each(["/a*", "/x|/y", "/x;visit:country==BR", "/x\\", "/x==y", "/x!=y"])(
+    "v1: `%s` não vai no filtro, não ganha número, e o conjunto fica sem número",
+    async (caminho) => {
+      const chamadas = plausibleFalso(v1);
+      const r = await consultar("/a", caminho);
+      expect([...r.porCaminho]).toEqual([["/a", 4]]);
+      expect(r.conjunto).toEqual({ erro: expect.stringContaining(caminho) });
+      const naV1 = chamadas.filter((c) => c.url.includes("/api/v1/"));
+      expect(naV1).toHaveLength(1);
+      expect(new URL(naV1[0]!.url).searchParams.get("filters")).toBe("event:page==/a|/a/");
+    },
+  );
+
+  it("v1: só caminhos assim → nenhuma consulta na v1 (um filtro vazio contaria o site)", async () => {
+    const chamadas = plausibleFalso(v1);
+    const r = await consultar("/a*");
+    expect(r.porCaminho.size).toBe(0);
+    expect(r.conjunto).toEqual({ erro: expect.stringContaining("/a*") });
+    expect(chamadas.filter((c) => c.url.includes("/api/v1/"))).toHaveLength(0);
+  });
+
+  it("v2: a lista vai em JSON, o caminho é literal e conta normalmente", async () => {
+    const chamadas = plausibleFalso(v2Paginas({ "/a*/": 3 }, 3));
+    const r = await consultar("/a*");
+    expect(r.porCaminho.get("/a*")).toBe(3);
+    expect(r.conjunto).toBe(3);
+    expect(chamadas[0]!.body?.filters).toEqual([["is", "event:page", ["/a*", "/a*/"]]]);
   });
 });
 
@@ -416,6 +541,123 @@ describe("(d) GET …/visitas-da-lp com `paginas`", () => {
     const r2 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
     expect(chamadasDasLps(chamadas).length).toBeGreaterThan(antes);
     expect(r2.paginas.conjunto).toBe(4);
+    await app.close();
+  });
+
+  // Reversão R1 vista da rota: o conjunto que LANÇA derrubava todas as LPs (REL-001).
+  it("conjunto com timeout: linhas com número, `erroConjunto` no Total, e nada no cache", async () => {
+    let falha = true;
+    const chamadas = plausibleFalso((c) => {
+      if (ehSerieOuPeriodoDaEtapa(c)) return respostaCompleta({}, 0)(c);
+      if (falha && dims(c).length === 0) throw estourou();
+      return v2Paginas({ "/dg-pg06-captura-a/": 4 }, 4)(c);
+    });
+    const app = await appCom(TABELAS_OK);
+    const r1 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(r1.paginas).toEqual({
+      site: SITE,
+      porPagina: [{ lpKey: LP_A, caminho: "/dg-pg06-captura-a", visitantes: 4 }],
+      conjunto: null,
+      erroConjunto: "Não foi possível contar o conjunto das LPs: The operation was aborted due to timeout",
+    });
+    falha = false;
+    const antes = chamadasDasLps(chamadas).length;
+    const r2 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(chamadasDasLps(chamadas).length).toBe(antes + 2);
+    expect(r2.paginas.conjunto).toBe(4);
+    expect(r2.paginas).not.toHaveProperty("erroConjunto");
+    await app.close();
+  });
+
+  it("breakdown com timeout: paginas.motivo erro, sem número, e nada no cache", async () => {
+    let falha = true;
+    plausibleFalso((c) => {
+      if (ehSerieOuPeriodoDaEtapa(c)) return respostaCompleta({}, 0)(c);
+      if (falha && dims(c).includes("event:page")) throw estourou();
+      return v2Paginas({ "/dg-pg06-captura-a/": 4 }, 4)(c);
+    });
+    const app = await appCom(TABELAS_OK);
+    const r1 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(r1.paginas).toMatchObject({ motivo: "erro", porPagina: [], conjunto: null });
+    falha = false;
+    const r2 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(r2.paginas).toMatchObject({ porPagina: [{ lpKey: LP_A, visitantes: 4 }], conjunto: 4 });
+    await app.close();
+  });
+
+  // Mutação S2: `?? 0` na rota → a LP não contada voltaria com 0 visitante.
+  it("v1 com um caminho que ela não conta exato: a LP sai da lista (nunca 0) e o Total diz por quê", async () => {
+    plausibleFalso((c) => {
+      if (c.url.includes("/api/v2/")) return V2_AUSENTE;
+      if (c.url.includes("/stats/breakdown")) {
+        return { status: 200, body: { results: [{ page: "/dg-pg06-captura-a/", visitors: 4 }] } };
+      }
+      return { status: 200, body: { results: { visitors: { value: 999 } } } };
+    });
+    const app = await appCom({ ...TABELAS_OK, funnel_stages: [{ filtro: null, funnelProject: PROJETO }] });
+    const corpo = (await app.inject({ method: "GET", url: pedido(LP_A, `${SITE}/dg-*`) })).json();
+    expect(corpo.paginas).toMatchObject({
+      porPagina: [{ lpKey: LP_A, caminho: "/dg-pg06-captura-a", visitantes: 4 }],
+      conjunto: null,
+      erroConjunto: expect.stringContaining("/dg-*"),
+    });
+    expect(corpo.paginas.porPagina).toHaveLength(1);
+    await app.close();
+  });
+
+  // Mutação Q2: o ramo de erro da 18.108 sem `comPaginas` → a web diria "API atrás".
+  it("a série da etapa falhou: a Dados diários diz erro, e o bloco das LPs vem com número", async () => {
+    plausibleFalso((c) =>
+      ehSerieOuPeriodoDaEtapa(c)
+        ? { status: 500, body: { error: "série fora do ar" } }
+        : v2Paginas({ "/dg-pg06-captura-a/": 4 }, 4)(c),
+    );
+    const app = await appCom(TABELAS_OK);
+    const corpo = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(corpo).toMatchObject({ motivo: "erro", periodo: null });
+    expect(corpo.erro).toMatch(/série fora do ar/);
+    expect(corpo.paginas).toEqual({
+      site: SITE,
+      porPagina: [{ lpKey: LP_A, caminho: "/dg-pg06-captura-a", visitantes: 4 }],
+      conjunto: 4,
+    });
+    await app.close();
+  });
+
+  // Mutação Q5: sem `.max(100)` / `.max(2048)` no schema.
+  it("limites do pedido: 100 LPs e 2048 caracteres passam; 101 LPs ou 2049 caracteres → 400", async () => {
+    const chamadas = plausibleFalso(respostaCompleta({}, 0));
+    const app = await appCom(TABELAS_OK);
+    const lps = (qtd: number) => Array.from({ length: qtd }, (_, i) => `${SITE}/lp-${i}`);
+    const comTamanho = (t: number) => `${SITE}/`.padEnd(t, "x");
+    const status = async (...k: string[]) => (await app.inject({ method: "GET", url: pedido(...k) })).statusCode;
+
+    expect(await status(...lps(101))).toBe(400);
+    expect(await status(comTamanho(2049))).toBe(400);
+    expect(chamadas).toHaveLength(0);
+    expect(await status(...lps(100))).toBe(200);
+    expect(await status(comTamanho(2048))).toBe(200);
+    await app.close();
+  });
+
+  // Mutação Q4: chave sem `desde` ou sem `ate` → o período novo divide pelas
+  // visitas do antigo, e o eco da janela (AC5) não pega: ele vem do pedido.
+  it.each([
+    ["só o `desde` muda", "days=7&ate=2026-12-04", ["2026-11-28", "2026-12-04"]],
+    ["só o `ate` muda", "days=5&ate=2026-12-05", ["2026-12-01", "2026-12-05"]],
+  ])("cache: %s → consulta nova, com o número da janela nova", async (_caso, janela, esperada) => {
+    const chamadas = plausibleFalso((c) => {
+      const antiga = JSON.stringify(c.body?.date_range) === '["2026-12-01","2026-12-04"]';
+      return respostaCompleta({ "/dg-pg06-captura-a/": antiga ? 10 : 70 }, antiga ? 10 : 70)(c);
+    });
+    const app = await appCom(TABELAS_OK);
+    const r1 = (await app.inject({ method: "GET", url: pedido(LP_A) })).json();
+    expect(r1.paginas.conjunto).toBe(10);
+    const antes = chamadasDasLps(chamadas).length;
+    const r2 = (await app.inject({ method: "GET", url: pedido(LP_A).replace("days=4&ate=2026-12-04", janela) })).json();
+    const novas = chamadasDasLps(chamadas).slice(antes);
+    expect(novas.map((c) => c.body?.date_range)).toEqual([esperada, esperada]);
+    expect(r2.paginas).toMatchObject({ porPagina: [{ lpKey: LP_A, visitantes: 70 }], conjunto: 70 });
     await app.close();
   });
 

@@ -46,7 +46,11 @@ export interface PaginasDaLp {
   site: string | null;
   motivo?: MotivoDasPaginas;
   erro?: string;
-  /** Uma entrada por LP pedida, na ordem do pedido. Vazia com `motivo`. */
+  /**
+   * Uma entrada por LP pedida, na ordem do pedido. Vazia com `motivo`. Fica de
+   * fora só a LP cujo caminho a API v1 do Plausible não conta exato (`*`, `|`,
+   * `;`…): a web já mostra "—" com `erro` para a LP ausente.
+   */
   porPagina: VisitasDaPagina[];
   /**
    * Visitantes únicos do CONJUNTO dos caminhos — consulta própria, nunca a soma
