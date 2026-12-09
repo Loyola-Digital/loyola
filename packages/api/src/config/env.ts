@@ -63,6 +63,11 @@ const envSchema = z.object({
   // PAYMENT_ALERT_ENABLED=false desliga (sempre desligado em NODE_ENV=test).
   PAYMENT_ALERT_HOUR: z.coerce.number().int().min(0).max(23).optional(),
   PAYMENT_ALERT_ENABLED: z.enum(["true", "false"]).optional(),
+  // Story 52.1: id do usuário do ClickUp que recebe, no DM, o aviso de conta da
+  // Meta com pagamento travado. VAZIO DESLIGA a feature — sem destinatário, o
+  // ciclo não gasta chamada para não avisar ninguém. É um DM só, por decisão do
+  // dono do produto (09/12/2026): canal do time foi descartado.
+  META_BILLING_ALERT_CLICKUP_USER: z.string().optional(),
   // Notificações push (Web Push / VAPID). Sem o par de chaves as rotas de push
   // recusam e o agendador não sobe — não é erro de boot, é a feature desligada.
   // Gerar com `npx web-push generate-vapid-keys`; o par precisa ser o MESMO

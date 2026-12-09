@@ -150,6 +150,7 @@ const mockClickupPlugin = fp(async (fastify) => {
     updateTask: vi.fn(),
     getListStatuses: vi.fn(),
     getChatChannels: vi.fn(),
+    getDirectMessageChannel: vi.fn(),
     sendChatMessage: vi.fn(),
     getWorkspaceMembers: vi.fn(),
     getChatChannelMessages: vi.fn(),

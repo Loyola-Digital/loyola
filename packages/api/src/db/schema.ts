@@ -610,6 +610,13 @@ export const metaAdsAccounts = pgTable(
     accessTokenEncrypted: text("access_token_encrypted").notNull(),
     accessTokenIv: text("access_token_iv").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    /**
+     * Story 52.1 — último `account_status` visto pelo ciclo da Meta. `null` =
+     * nunca lido. É o que permite avisar por TRANSIÇÃO: sem ele, o aviso de
+     * pagamento travado sairia a cada 15 min, para sempre.
+     */
+    lastAccountStatus: integer("last_account_status"),
+    lastStatusAt: timestamp("last_status_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
