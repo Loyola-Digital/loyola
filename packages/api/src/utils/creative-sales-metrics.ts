@@ -35,6 +35,14 @@ export interface CreativeSalesMetrics {
   ingressosUnicosByAdId: Map<string, number>;
   revenueTotalByAdId: Map<string, number>;
   revenueUnicoByAdId: Map<string, number>;
+  /**
+   * Story 18.107 (AC1): o e-mail de cada único → o anúncio (`co=`) da captura
+   * que o fez único (a mais recente). É a MESMA decisão que soma 1 em
+   * `ingressosUnicosByAdId`, exposta por pessoa para as faixas por LP. Único
+   * avulso (sem e-mail) não entra: conta no "Ing. Únicos" e em faixa nenhuma.
+   * Só dentro da API — nenhum e-mail sai na resposta (AC7).
+   */
+  adIdDoUnicoPorEmail: Map<string, string>;
 }
 
 /** Espelho do parseNumber do endpoint de criativos (planilhas pt-BR). */
@@ -131,10 +139,15 @@ export function computeCreativeSalesMetrics(
     inc(revenueUnicoByAdId, c.adId, c.value);
   }
 
+  // Story 18.107 (AC1): lido do MESMO mapa que somou o único acima.
+  const adIdDoUnicoPorEmail = new Map<string, string>();
+  for (const [email, c] of capturaByEmail) adIdDoUnicoPorEmail.set(email, c.adId);
+
   return {
     ingressosTotaisByAdId,
     ingressosUnicosByAdId,
     revenueTotalByAdId,
     revenueUnicoByAdId,
+    adIdDoUnicoPorEmail,
   };
 }

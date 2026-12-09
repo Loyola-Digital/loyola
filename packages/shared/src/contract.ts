@@ -798,4 +798,21 @@
 // com `porDia: []` a API antiga e a nova sem nenhum C chegariam iguais. Com a
 // API antiga (v67/v68, sem `colunas`) a Faixa C mostra "—" com o aviso de API
 // atrás; A+B e D seguem com o número. Só contagens. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 69;
+//
+// v70 (Story 18.107 — Faixa A+B, Faixa C e Faixa D por LP na tabela "Desempenho
+// de Testes de LPs", Captação Paga; sem migration): `GET …/stages/:stageId/
+// creative-performance` ganha `faixasPorLp: { colunas: ["ab", "c", "d"],
+// estado, respostas, casadas, semLinha }` no topo de toda resposta que monta a
+// tabela (as respostas vazias — sem conta Meta, sem campanha, falha sem cache —
+// seguem sem ele) (`estado`: `ok` | `sem_lead_scoring` | `sem_atribuicao` | `falha_pesquisa` |
+// `nao_se_aplica`), e `faixas: { ab, c, d }` em cada anúncio de
+// `lpPorAnuncio.anuncios` e em cada item de `lpBreakdown` que tenha alguém numa
+// faixa (ausente = 0 quando `estado` é `ok`). As pessoas são os únicos do "Ing.
+// Únicos" da linha (`computeCreativeSalesMetrics`, captura mais recente com
+// `co=`); a faixa é a do Lead Scoring, a mesma da Dados diários. A web separa a
+// API antiga pela presença de `faixasPorLp` (nunca pelos itens): sem ele, as três
+// colunas mostram "—" com o aviso de API atrás. A chave do cache da rota sobe
+// para `:v10`. Só contagens — nenhum e-mail, telefone ou nome. A Gratuita fica
+// para a fatia seguinte (`estado: "nao_se_aplica"`). A Story 18.106 levou a v69
+// no merge (#1113), então esta é a próxima livre. `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 70;

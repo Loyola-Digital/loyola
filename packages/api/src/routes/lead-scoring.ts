@@ -39,7 +39,9 @@ import {
   COLUNAS_DAS_FAIXAS,
   type FonteDaLista,
   type LeadDaEtapa,
+  type RespostaComFaixa,
 } from "../utils/faixas-por-dia.js";
+import type { Database } from "../db/client.js";
 // Story 18.105 — a mesma conta de "Ingressos únicos" do `sales-data`.
 import { compradoresUnicosDaEtapa } from "./stage-sales-data.js";
 
@@ -1527,6 +1529,67 @@ async function computeAdBandBreakdown(
 // ROUTES
 // ============================================================
 
+/**
+ * Story 18.107 — as respostas da pesquisa do Lead Scoring da etapa, cada uma com
+ * a faixa da classificação (`classificarLeads`) e o e-mail/telefone da mesma
+ * linha. Saiu da rota `faixas-por-dia` (18.103/18.105) para a tabela de LPs
+ * usar a MESMA faixa da Dados diários (AC2 da 18.107) — uma conta, dois leitores.
+ *
+ * - `configurado: false` — sem esquema de Lead Scoring com pesquisa, ou a
+ *   pesquisa do esquema não existe mais.
+ * - `erro` — a leitura das respostas (planilha ou Tally) falhou. As consultas ao
+ *   banco seguem lançando, como antes da extração.
+ */
+export type RespostasComFaixaDaEtapa =
+  | { configurado: false }
+  | { configurado: true; respostas: RespostaComFaixa[] }
+  | { configurado: true; erro: unknown };
+
+export async function respostasComFaixaDaEtapa(
+  db: Database,
+  stageId: string,
+  projectId: string,
+): Promise<RespostasComFaixaDaEtapa> {
+  const [scoringRow] = await db
+    .select()
+    .from(stageLeadScoringSchemas)
+    .where(eq(stageLeadScoringSchemas.stageId, stageId))
+    .limit(1);
+  if (!scoringRow || !scoringRow.surveyId) return { configurado: false };
+
+  const [survey] = await db
+    .select()
+    .from(funnelSurveys)
+    .where(eq(funnelSurveys.id, scoringRow.surveyId))
+    .limit(1);
+  if (!survey) return { configurado: false };
+
+  let pesquisa: { headers: string[]; rows: string[][] };
+  try {
+    pesquisa = await respostasDaEtapa(db as never, scoringRow, survey, projectId);
+  } catch (erro) {
+    return { configurado: true, erro };
+  }
+
+  const schema = scoringRow.schemaJson as LeadScoringSchema;
+  const classificados = classificarLeads(
+    schema,
+    pesquisa,
+    resolvePrecomputedBandColumn(schema, survey.columnMapping),
+  );
+  const mapeamento = (survey.columnMapping ?? {}) as { email?: string; phone?: string; telefone?: string };
+  // Story 18.105 (correção de 03/12/2026): e-mail e telefone lidos linha a
+  // linha — a coluna escolhida primeiro e, vazia naquela linha, a próxima
+  // coluna de e-mail/telefone da pesquisa. Vale para a Paga e a Gratuita.
+  const respostas = respostasComFaixa(
+    pesquisa.rows,
+    classificados,
+    colunasDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
+    colunasDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
+  );
+  return { configurado: true, respostas };
+}
+
 export default fp(async function leadScoringRoutes(fastify) {
   async function getProjectAccess(projectId: string, userId: string, userRole: string) {
     if (userRole === "guest") {
@@ -1880,44 +1943,15 @@ export default fp(async function leadScoringRoutes(fastify) {
       const base = { desde, ate, colunas, porDia: [] as FaixasDoDia[], respostas: 0, casadas: 0, semLead: 0 };
 
       // AC2/AC5: a mesma fonte que a aba Lead Scoring mostra (rota `results`).
-      const [scoringRow] = await fastify.db
-        .select()
-        .from(stageLeadScoringSchemas)
-        .where(eq(stageLeadScoringSchemas.stageId, params.data.stageId))
-        .limit(1);
-      if (!scoringRow || !scoringRow.surveyId) return { ...base, configurado: false };
-
-      const [survey] = await fastify.db
-        .select()
-        .from(funnelSurveys)
-        .where(eq(funnelSurveys.id, scoringRow.surveyId))
-        .limit(1);
-      if (!survey) return { ...base, configurado: false };
-
-      let pesquisa: { headers: string[]; rows: string[][] };
-      try {
-        pesquisa = await respostasDaEtapa(fastify.db as never, scoringRow, survey, params.data.projectId);
-      } catch (err) {
-        fastify.log.warn({ err, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler as respostas");
+      // Story 18.107: a leitura e a classificação moram em
+      // `respostasComFaixaDaEtapa`, que a tabela de LPs também usa.
+      const leitura = await respostasComFaixaDaEtapa(fastify.db, params.data.stageId, params.data.projectId);
+      if (!leitura.configurado) return { ...base, configurado: false };
+      if ("erro" in leitura) {
+        fastify.log.warn({ err: leitura.erro, stageId: params.data.stageId }, "faixas-por-dia: falha ao ler as respostas");
         return { ...base, configurado: true, fonte, motivo: "Não foi possível ler as respostas da pesquisa." };
       }
-
-      const schema = scoringRow.schemaJson as LeadScoringSchema;
-      const classificados = classificarLeads(
-        schema,
-        pesquisa,
-        resolvePrecomputedBandColumn(schema, survey.columnMapping),
-      );
-      const mapeamento = (survey.columnMapping ?? {}) as { email?: string; phone?: string; telefone?: string };
-      // Story 18.105 (correção de 03/12/2026): e-mail e telefone lidos linha a
-      // linha — a coluna escolhida primeiro e, vazia naquela linha, a próxima
-      // coluna de e-mail/telefone da pesquisa. Vale para a Paga e a Gratuita.
-      const respostas = respostasComFaixa(
-        pesquisa.rows,
-        classificados,
-        colunasDeEmail(pesquisa.headers, mapeamento.email, pesquisa.rows),
-        colunasDeTelefone(pesquisa.headers, mapeamento.phone ?? mapeamento.telefone, pesquisa.rows),
-      );
+      const respostas = leitura.respostas;
 
       // AC3: os leads da coluna `Total Leads`. Todas as planilhas `leads`, sem
       // recorte; sem nenhuma, a primeira vinculada, com o recorte de campanha.

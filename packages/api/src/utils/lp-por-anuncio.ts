@@ -132,6 +132,11 @@ export interface AnuncioDaLp extends Metricas {
   ingressosTotais?: number;
   revenueUnico?: number;
   revenueTotal?: number;
+  /**
+   * Story 18.107: os únicos deste anúncio por faixa do Lead Scoring. Ausente =
+   * nenhum (ou a conta não rodou — o estado vem em `faixasPorLp`, no topo).
+   */
+  faixas?: { ab: number; c: number; d: number };
 }
 
 /** 5ª causa: o que a campanha reportou e nenhum anúncio explica. */
@@ -186,6 +191,8 @@ export function montarLpPorAnuncio(args: {
    * para a coluna Status dos Criativos (sem consulta nova). Ausente = "unknown".
    */
   status?: ReadonlyMap<string, string>;
+  /** Story 18.107 — `ad_id → faixas` dos únicos (`contarFaixasDosUnicos`). */
+  faixas?: ReadonlyMap<string, { ab: number; c: number; d: number }>;
 }): LpPorAnuncio {
   const permitidas = new Set(args.campanhasPermitidas);
   const porAnuncio = new Map<string, AnuncioDaLp>();
@@ -234,6 +241,7 @@ export function montarLpPorAnuncio(args: {
             revenueTotal: ing.revenueTotalByAdId.get(adId) ?? 0,
           }
         : {}),
+      ...(args.faixas?.has(adId) ? { faixas: { ...args.faixas.get(adId)! } } : {}),
     });
   }
 

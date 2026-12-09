@@ -1,0 +1,162 @@
+schema: 1
+story: '18.107'
+story_title: 'Faixa A+B, Faixa C e Faixa D por LP na tabela "Desempenho de Testes de LPs" (fatia Paga)'
+gate: CONCERNS
+status_reason: 'A fatia Paga está correta: as pessoas das faixas são os únicos do "Ing. Únicos", o AC4 vale por construção e as duas extrações não mudaram as contas. As mutações do QA confirmaram isso. A Gratuita ficou como era. O que falta é teste de fio: o estado do AC5 na rota (TEST-001, medium) e as props da tabela (TEST-002, low) mudam sem derrubar nenhum teste.'
+reviewer: 'Quinn'
+updated: '2026-12-09T13:55:00Z'
+pr: null
+branch: 'feat/18.107-faixas-por-lp (sobre origin/main 487832b9)'
+commits: ['3cc0304e', '59714b9d']
+coderabbit_status: 'SKIPPED (a CLI só roda em WSL/Windows; ambiente macOS, prática desde a 18.54)'
+
+scope_cut:
+  verdict: 'ACEITO'
+  note: >-
+    A story permite cortar a Paga sozinha ("se for preciso cortar, a Paga sai sozinha como M"). O corte está
+    registrado na T0 (três motivos), em T2 desmarcada, em T4 e nas Completion Notes. Pendentes da fatia seguinte:
+    AC1 Gratuita, linha "pixel", AC3 na Gratuita e AC8 (d)/(e). Na Gratuita a tela continua como antes:
+    `mostrarFaixas = isPaid && faixasPorLp !== undefined`, `freeColumns` não mudou, e o modo rótulo extraído
+    é idêntico ao laço antigo (prova lado a lado abaixo). Nenhum 0 aparece sem conta, porque as colunas nem
+    aparecem na Gratuita.
+
+checks:
+  code_review: >-
+    PASS. `adIdDoUnicoPorEmail` sai do MESMO `capturaByEmail` que soma o único. Cada e-mail é um único com
+    `co=`, e cada pessoa entra uma vez só (`faixaDaPessoa`). Por isso faixas ≤ Ing. Únicos por anúncio. Por
+    LP×temperatura a desigualdade também vale, porque as chaves são as do `addUniqueToLp`. No Total também,
+    porque cada e-mail fica em uma linha e o Total soma as linhas. `atribuicaoRodou = creativeSaleMetrics !== null`
+    equivale a `vendasPorLp.estado === "ok"`: os dois dependem de planilha, leitura e coluna `utm_content`.
+    A extração de `respostasComFaixaDaEtapa` é uma mudança literal do corpo da rota `faixas-por-dia`, e a M9
+    mostra que a rota continua ligada a ela.
+  unit_tests: >-
+    CONCERNS. São 16 testes novos na API e 15 na web, que cobrem bem as funções puras. As mutações das
+    funções caem (M7, M8, M10, M11, W6). As do fio sobrevivem: M2, M4, M6 e M12 (estado do AC5 na rota,
+    TEST-001), M1 e M5 (modo rótulo na rota, TEST-003), W1, W2, W5 e W7 (props da tabela, TEST-002).
+  acceptance_criteria: >-
+    PASS para a fatia Paga: AC1 Paga, AC2, AC3 Paga (dois modos e filtros), AC4, AC5 (os quatro motivos da Paga
+    e a API antiga, decidida pelo campo no topo), AC6, AC7 e AC8 (a), (b), (c), (f), (g), (h), (i). A parte
+    Gratuita ficou para a fatia seguinte, conforme o corte permitido. T5, a conferência com a Dados diários,
+    só pode ser feita depois do deploy.
+  no_regressions: >-
+    PASS. Web: 197/197 arquivos e 2921/2921 testes (`--testTimeout=60000`). API: 5742/5752. As 10 falhas
+    estão em 5 arquivos: funnel-stages-lead-inputs (3), instagram-routes (1), instagram (1), projects (3) e
+    schema (2). São idênticas, nome por nome, às da origin/main 487832b9, que roda 5726/5736 num worktree
+    descartável com `pnpm install --offline` e o shared compilado. O @dev escreveu "6 arquivos", mas são 5
+    (DOC-001). Os quatro mapas de `computeCreativeSalesMetrics` não mudaram: a fixture bbe-pr2 bate com os
+    valores do main, e a M8 derruba 9 testes.
+  performance: >-
+    PASS com ressalva. Numa falta de cache da Captação Paga, a rota passa a ler também a pesquisa do Lead
+    Scoring (Sheets ou Tally). A leitura começa junto com as planilhas, mas não passa pelo `withBudget`.
+    Quem segura isso é o cache de 2 h (PERF-001, low).
+  security: >-
+    PASS. AC7: `adIdDoUnicoPorEmail` e as respostas não saem da rota. O payload leva só contagens, e um teste
+    verifica o trecho do payload. O log de falha leva só o erro da leitura.
+  documentation: 'PASS. A story traz a T0, as decisões IDS, as AUTO-DECISIONs, o File List e as mutações do @dev. Há duas imprecisões pequenas (DOC-001).'
+  api_contract: >-
+    PASS. Os campos novos (`faixasPorLp` no topo e `faixas` por anúncio e por LP) sobem
+    `API_CONTRACT_VERSION` de 69 para 70, com a linha de histórico. A chave do cache foi de `:v9` para `:v10`.
+    A origin/main continua em 69, conferido com fetch em 2026-12-09.
+
+side_by_side_by_qa:
+  - >-
+    `montarLinhasDeLpPorRotulo` × o laço antigo do `useLpPerformanceData` (copiado de origin/main): 2000
+    fixtures PRNG × 3 públicos × 2 datas de imposto = 12.000 comparações, iguais (sem o campo `faixas`).
+    Dois mutantes de controle na função nova caem no harness: `conversoes` por LP View e o filtro só no
+    Hot. O harness foi apagado depois.
+  - '`respostasComFaixaDaEtapa`: o diff mostra mudança literal. A M9 (e-mail no lugar do telefone) derruba 5 testes da `faixas-por-dia` (18.105/18.106).'
+
+mutations_by_qa:
+  note: >-
+    Cada mutação foi aplicada com perl em bash, rodada (API: os 13 arquivos de teste relacionados, 200 testes;
+    web: a suíte inteira com `--testTimeout=60000`) e revertida com `git checkout --`. Só valeu resultado com
+    a linha "Tests N". O worktree terminou limpo.
+  results:
+    - 'M1 rota: sem `agg.faixas = { ...f }` (modo rótulo) → SOBREVIVE (200/200). TEST-003'
+    - 'M2 rota: `atribuicaoRodou: true` → SOBREVIVE. TEST-001'
+    - 'M3 rota: `ehPaga = true` → SOBREVIVE (sem efeito na tela: a web esconde as colunas fora da Paga)'
+    - 'M4 rota: `leadScoringConectado: true` → SOBREVIVE. TEST-001'
+    - 'M5 rota: chave do rótulo sem a temperatura real → SOBREVIVE. TEST-003'
+    - 'M6 rota: `pesquisaLida: true` → SOBREVIVE. TEST-001'
+    - 'M7 `contarFaixasDosUnicos`: a última resposta vence → 1 falha'
+    - 'M8 `computeCreativeSalesMetrics`: primeira captura → 9 falhas'
+    - 'M9 `respostasComFaixaDaEtapa`: e-mail no lugar do telefone → 5 falhas (faixas-por-dia)'
+    - 'M10 `contarFaixasDosUnicos`: sem o universo `anuncioTemLinha` → 1 falha'
+    - 'M11 rota: payload sem `faixasPorLp` → 1 falha'
+    - 'M12 rota: a leitura da pesquisa só fora da Paga (`!ehPaga`) → SOBREVIVE. A Paga inteira cairia em "Conecte a pesquisa…". TEST-001'
+    - 'W1 tabela: base do % da célula = Ing. Totais → SOBREVIVE (2921/2921). TEST-002'
+    - 'W2 tabela: `motivoDasFaixasPorLp(faixasPorLp)` sem `vendasPorLp` → SOBREVIVE. TEST-002'
+    - 'W5 tabela: cabeçalho sem `faixasPorLp` (perde o `semLinha` do AC6) → SOBREVIVE. TEST-002'
+    - 'W6 `montarLinhasDeLpPorUrl` sem `acumularFaixas` → 4 falhas'
+    - 'W7 tabela: Total sem `ehTotal` (o tooltip diz "da LP") → SOBREVIVE. TEST-002'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: medium
+    finding: >-
+      Nenhum teste cobre o estado do AC5 na rota (`packages/api/src/routes/stage-creative-performance.ts:528-533`
+      e `:706-713`). A função `estadoDasFaixasPorLp` tem teste, mas os argumentos que a rota passa a ela não.
+      Quatro mutações sobrevivem. Com `pesquisaLida: true` (M6) ou `atribuicaoRodou: true` (M2), uma pesquisa
+      que falhou, ou uma etapa sem atribuição, vira `estado: "ok"` com mapas vazios, e a tela mostra 0 sem
+      conta, que é exatamente o que o AC5 proíbe. Com `!ehPaga` na leitura (M12) ou `leadScoringConectado`
+      errado (M4), a Captação Paga inteira perde as faixas e nenhum teste cai.
+    suggested_action: >-
+      No describe "fio da rota" de `faixas-por-lp-18107.test.ts`, asserções sobre a chamada:
+      `estadoDasFaixasPorLp({ ehPaga, leadScoringConectado: !!pesquisaDaEtapa?.configurado, atribuicaoRodou:
+      creativeSaleMetrics !== null, pesquisaLida: !!pesquisaDaEtapa && "respostas" in pesquisaDaEtapa })`, e
+      `const leituraDaPesquisa … = ehPaga ? respostasComFaixaDaEtapa(`. Também `const ehPaga = stage.stageType === "paid"`.
+      Depois, repetir M2, M4, M6 e M12: todas precisam cair.
+  - id: 'TEST-002'
+    severity: low
+    finding: >-
+      Nenhum teste cobre as props das células e do cabeçalho em `lp-performance-table.tsx`. Em `:786-790`, o
+      `vendasPorLp` do motivo e o `faixasPorLp` do cabeçalho; em `:1096`, a base do % da célula; em
+      `:1156-1158`, o `ehTotal`. Se a base do % virar Ing. Totais (W1), o tooltip da P-2 do gestor fica
+      errado. Sem o `faixasPorLp` (W5), o `semLinha` do AC6 some. Os dois sem teste cair. O teste de fio atual
+      só conta as ocorrências de `<CelulaDeFaixa`.
+    suggested_action: >-
+      No describe "o fio" da web, asserções por `readFileSync`:
+      `ingressosUnicos={row.values.ingressosUnicos ?? 0}`, `ingressosUnicos={totalsRow.ingressosUnicos ?? 0}`
+      seguido de `ehTotal`, `motivoDasFaixasPorLp(faixasPorLp, vendasPorLp)` e
+      `tooltipDoCabecalhoDaFaixa(c, faixasPorLp, motivoFaixas, modoUrl)`. Repetir W1, W2, W5 e W7.
+  - id: 'TEST-003'
+    severity: low
+    finding: >-
+      Nenhum teste cobre o modo rótulo na rota (`stage-creative-performance.ts:732-737` e `:1276-1279`): M1 e M5
+      sobrevivem. O efeito é limitado. A web nova só usa o rótulo quando a resposta vem sem `lpPorAnuncio`, e
+      a API desta story sempre o manda, então hoje a tela não chega a esse caminho.
+    suggested_action: 'Asserção de fio para `somarFaixasPorChave(contagem.porAnuncio, …lpAndTempFromCampaignName…)` e `if (agg) agg.faixas = { ...f };`. Também cabe no mesmo QA fix.'
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      Etapa `event_capture`: a web a trata como Captação Paga (`ehCaptacaoPaga`) e mostra as três colunas,
+      mas a API usa `stage.stageType === "paid"` (`stage-creative-performance.ts:528`) e manda `nao_se_aplica`.
+      O resultado é "—" com "As faixas por LP ainda não são contadas nesta etapa.". Não é 0 sem conta, e a
+      `faixas-por-dia` usa a mesma regra (`lead-scoring.ts:1932`). Mesmo assim, a etapa mostra três colunas
+      vazias.
+    suggested_action: '@po decide se a `event_capture` entra na fatia seguinte (com `ehCaptacaoPaga` nas duas rotas) ou se a web esconde as colunas fora de `stageType === "paid"`.'
+  - id: 'PERF-001'
+    severity: low
+    finding: 'Numa falta de cache da Captação Paga, a leitura da pesquisa (Sheets ou Tally, com paginação) entra no caminho da rota sem `withBudget` (`stage-creative-performance.ts:529`). Uma pesquisa lenta atrasa a tabela de Criativos e a de LPs, que dividem a mesma entrada.'
+    suggested_action: 'Observar depois do deploy. Se a leitura pesar, pôr um orçamento e, quando ele estourar, cair em `falha_pesquisa`.'
+  - id: 'REL-001'
+    severity: low
+    finding: 'Contrato 70 e cache `:v10`. A 18.110 (mesmo chamado) e outras branches abertas podem pegar os mesmos números.'
+    suggested_action: '@devops: quem mergear por último leva max+1 no contrato, com a linha de histórico, e na chave do cache, se as duas mexerem na rota.'
+  - id: 'DOC-001'
+    severity: low
+    finding: >-
+      Duas imprecisões no Dev Agent Record. (1) Ele fala em "6 arquivos / 10 testes" falhando; são 5 arquivos.
+      (2) A distribuição da T0 foi medida no modo rótulo, que a tela não usa com a API nova. O que o gestor vê
+      é o modo URL, que não foi medido. Isso não muda a decisão do corte.
+    suggested_action: 'Corrigir o "6" para "5". Na T5, conferir pelo modo URL, que é o da tela.'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'T5: a conferência com a Dados diários no dg-pg06 só pode ser feita depois do deploy. A validação no navegador também não foi feita.'
+    suggested_action: 'Fazer a conferência no dg-pg06 depois do deploy, registrar com a tabela de diferenças conhecidas e olhar a tela (célula, tooltip com % e cabeçalho).'
+
+recommendation: >-
+  Um QA fix curto com as asserções de fio de TEST-001 (e, de preferência, TEST-002 e TEST-003) antes do push.
+  Nada no código de produção precisa mudar.
+
+waiver: { active: false }

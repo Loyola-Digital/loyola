@@ -27,9 +27,13 @@ import { useApiClient } from "@/lib/hooks/use-api-client";
 import type { VendasPorLpDaEtapa } from "@/lib/utils/vendas-por-lp";
 import { useCrossReferenceLeads } from "@/lib/hooks/useCrossReferenceLeads";
 import { useFunnelStage } from "@/lib/hooks/use-funnel-stages";
-import { applyMetaAdsTax } from "@/lib/utils/funnel-metrics";
-import { leadsDaLp } from "@/lib/utils/leads-da-lp";
-import { montarLinhasDeLpPorUrl, nomesPorAnuncio, type LpRow } from "@/lib/utils/lps-do-lancamento";
+import {
+  montarLinhasDeLpPorRotulo,
+  montarLinhasDeLpPorUrl,
+  nomesPorAnuncio,
+  type LpRow,
+} from "@/lib/utils/lps-do-lancamento";
+import { faixasDaResposta, type FaixasPorLpDaEtapa } from "@/lib/utils/faixas-por-lp";
 import type { TipoDeMidia } from "@/lib/utils/filtro-de-midia-do-criativo";
 import {
   opcoesDaQueryCreativePerformance,
@@ -55,6 +59,11 @@ interface LpPerformanceResult {
   correcoes: Record<string, string>;
   /** Story 18.104: estado da atribuição de venda (ausente = API anterior). */
   vendasPorLp?: VendasPorLpDaEtapa;
+  /**
+   * Story 18.107: o estado das faixas por LP. `undefined` = resposta ainda não
+   * chegou; `null` = a resposta chegou SEM o campo (API anterior ao contrato 70).
+   */
+  faixasPorLp?: FaixasPorLpDaEtapa | null;
 }
 
 interface UseLpPerformanceDataOptions {
@@ -128,69 +137,14 @@ export function useLpPerformanceData({
       return { lps: [] as LpRow[], modo: "rotulo" as const };
     }
 
-    const lpTotals: Record<string, LpRow> = {};
-    // Leads do pixel por LP, já no recorte Hot/Cold (cada entry é LP×temperatura).
-    const pixelPorLp: Record<string, number> = {};
-
-    for (const entry of breakdown) {
-      // Story 18.46 (AC7): filtro de público pela temperatura do breakdown
-      if (publicoFilter !== "todos" && entry.temperature !== publicoFilter) continue;
-
-      const key = entry.lpName.toLowerCase();
-      if (!lpTotals[key]) {
-        lpTotals[key] = {
-          lpName: entry.lpName,
-          investimento: 0,
-          cliques: 0,
-          impressoes: 0,
-          conversoes: 0,
-          lpViews: 0,
-          leads: 0,
-          vendas: 0,
-          faturamento: 0,
-          ingressosUnicos: 0,
-          ingressosTotais: 0,
-          revenueUnico: 0,
-          revenueTotal: 0,
-        };
-      }
-      // Imposto Meta Ads de 12,15% (2026+): o spend cru da API não inclui. Aplica
-      // pra bater com o card de Investimento / Dados Diários (que já usam applyMetaAdsTax).
-      lpTotals[key].investimento += applyMetaAdsTax(entry.spend, taxDate);
-      lpTotals[key].cliques += entry.clicks;
-      lpTotals[key].impressoes += entry.impressions;
-      lpTotals[key].conversoes += entry.clicks; // conversão = clique (chegada à LP)
-      lpTotals[key].lpViews += entry.landingPageViews;
-      pixelPorLp[key] = (pixelPorLp[key] ?? 0) + (entry.pixelLeads ?? 0);
-      // Story 18.50: vendas/faturamento por LP (atribuídos no backend via co= →
-      // campanha). Somados respeitando o mesmo filtro de público do spend, já que
-      // cada entry é LP×temperatura — o ROAS por LP fica consistente com o gasto.
-      lpTotals[key].vendas = (lpTotals[key].vendas ?? 0) + (entry.vendas ?? 0);
-      lpTotals[key].faturamento = (lpTotals[key].faturamento ?? 0) + (entry.faturamento ?? 0);
-      // Story 18.60: Ing. Únicos/Totais + Fat. Único/Total por LP — somados sob o
-      // mesmo filtro de público (cada entry é LP×temperatura, já filtrado acima).
-      lpTotals[key].ingressosUnicos = (lpTotals[key].ingressosUnicos ?? 0) + (entry.ingressosUnicos ?? 0);
-      lpTotals[key].ingressosTotais = (lpTotals[key].ingressosTotais ?? 0) + (entry.ingressosTotais ?? 0);
-      lpTotals[key].revenueUnico = (lpTotals[key].revenueUnico ?? 0) + (entry.revenueUnico ?? 0);
-      lpTotals[key].revenueTotal = (lpTotals[key].revenueTotal ?? 0) + (entry.revenueTotal ?? 0);
-    }
-
-    // Story 18.46 (AC6/AC7): leads por LP, respeitando o filtro de público.
-    // LP sem formulário (nenhum lead na planilha) conta pelo pixel.
-    for (const key of Object.keys(lpTotals)) {
-      const { leads, fonte } = leadsDaLp(
-        leadsQuery.leadsByLp?.[key],
-        pixelPorLp[key] ?? 0,
-        publicoFilter,
-      );
-      lpTotals[key].leads = leads;
-      lpTotals[key].leadsFonte = fonte;
-    }
-
-    // Story 18.46 (AC2): uma linha por LP, ordenado por investimento desc
-    const lps = Object.values(lpTotals).sort(
-      (a, b) => b.investimento - a.investimento,
-    );
+    // Story 18.107: a conta do rótulo mora em `montarLinhasDeLpPorRotulo`
+    // (com teste); o filtro de público e as faixas andam juntos lá.
+    const lps = montarLinhasDeLpPorRotulo({
+      breakdown,
+      leadsByLp: leadsQuery.leadsByLp,
+      publico: publicoFilter,
+      dataDoImposto: taxDate,
+    });
 
     return { lps, modo: "rotulo" as const };
   }, [
@@ -212,5 +166,7 @@ export function useLpPerformanceData({
     error: creativesQuery.error?.message || leadsQuery.error,
     cache: creativesQuery.data?._cache,
     vendasPorLp: creativesQuery.data?.vendasPorLp,
+    // Story 18.107 (AC5): a API antiga é decidida pelo campo no TOPO da resposta.
+    faixasPorLp: faixasDaResposta(creativesQuery.data),
   };
 }

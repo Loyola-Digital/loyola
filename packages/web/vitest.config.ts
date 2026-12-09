@@ -68,6 +68,8 @@ export default defineConfig({
        * com a lista de pesquisas cheia.
        */
       "components/funnels/__tests__/lead-scoring-tab.test.tsx",
+      // Story 18.107 (QA fix, TEST-002) — as props das faixas na tabela de LPs, renderizada.
+      "components/funnels/__tests__/lp-performance-table-faixas-18107.test.tsx",
     ],
     /**
      * Story 18.80 (gate do @qa) — o fuso do runner é FIXADO no do usuário.

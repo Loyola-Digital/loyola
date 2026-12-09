@@ -27,6 +27,7 @@ import { applyMetaAdsTax } from "@/lib/utils/funnel-metrics";
 import { passaNoFiltroDeMidia, type TipoDeMidia } from "@/lib/utils/filtro-de-midia-do-criativo";
 import { leadsDaLp, type FonteDeLeads } from "@/lib/utils/leads-da-lp";
 import type { LeadsPorTemperatura } from "@/lib/utils/contagem-de-leads";
+import { acumularFaixas, type FaixasDaLinha } from "@/lib/utils/faixas-por-lp";
 
 /** Chave da linha sem URL. `normalizeLpUrl` nunca devolve isto (sem host). */
 export const CHAVE_SEM_LINK = "—";
@@ -62,6 +63,8 @@ export interface AnuncioDaLp {
   ingressosTotais?: number;
   revenueUnico?: number;
   revenueTotal?: number;
+  /** Story 18.107: os únicos do anúncio por faixa. Ausente = nenhum (ou API < 70). */
+  faixas?: FaixasDaLinha;
 }
 
 /** 5ª causa: o que a campanha reportou e nenhum anúncio explica. */
@@ -112,6 +115,11 @@ export interface LpRow {
   ingressosTotais?: number;
   revenueUnico?: number;
   revenueTotal?: number;
+  /**
+   * Story 18.107: pessoas do "Ing. Únicos" da linha por faixa do Lead Scoring,
+   * somadas pelos mesmos anúncios (e filtros) do "Ing. Únicos".
+   */
+  faixas?: FaixasDaLinha;
   /**
    * Story 18.83: presente = linha de URL (API nova). É a identidade da linha e
    * a chave do card do mini-funil. `CHAVE_SEM_LINK` na linha sem URL.
@@ -202,6 +210,8 @@ type Acc = {
   ingressosTotais: number;
   revenueUnico: number;
   revenueTotal: number;
+  /** Story 18.107. */
+  faixas: FaixasDaLinha;
   semLink: SemLinkDaLinha | null;
   campanhas: Map<string, { nome: string; spend: number }>;
   correcoes: Map<string, string>;
@@ -247,6 +257,7 @@ export function montarLinhasDeLpPorUrl(args: {
         spend: 0, impressions: 0, clicks: 0, landingPageViews: 0, pixelLeads: 0,
         vendas: 0, faturamento: 0,
         ingressosUnicos: 0, ingressosTotais: 0, revenueUnico: 0, revenueTotal: 0,
+        faixas: { ab: 0, c: 0, d: 0 },
         semLink: chave
           ? null
           : {
@@ -288,6 +299,8 @@ export function montarLinhasDeLpPorUrl(args: {
     a.ingressosTotais += ad.ingressosTotais ?? 0;
     a.revenueUnico += ad.revenueUnico ?? 0;
     a.revenueTotal += ad.revenueTotal ?? 0;
+    // Story 18.107: a faixa anda com o "Ing. Únicos" do MESMO anúncio.
+    acumularFaixas(a.faixas, ad.faixas);
     if (destino.corrigido) a.correcoes.set(ad.campaignId, ad.campaignName);
 
     // Story 18.97 (AC2): o status vem dos MESMOS anúncios cujo gasto entrou na
@@ -382,6 +395,7 @@ export function montarLinhasDeLpPorUrl(args: {
       ingressosTotais: a.ingressosTotais,
       revenueUnico: a.revenueUnico,
       revenueTotal: a.revenueTotal,
+      faixas: a.faixas,
       ...(a.semLink
         ? {
             semLink: {
@@ -412,6 +426,103 @@ export function montarLinhasDeLpPorUrl(args: {
     const sy = y.lpKey === CHAVE_SEM_LINK ? 1 : 0;
     return sx - sy || y.investimento - x.investimento;
   });
+}
+
+/** Story 18.46 — um item do `lpBreakdown` (LP × temperatura do nome da campanha). */
+export interface LinhaDoLpBreakdown {
+  lpName: string;
+  temperature: Temperatura;
+  spend: number;
+  clicks: number;
+  impressions: number;
+  landingPageViews: number;
+  pixelLeads?: number;
+  vendas?: number;
+  faturamento?: number;
+  ingressosUnicos?: number;
+  ingressosTotais?: number;
+  revenueUnico?: number;
+  revenueTotal?: number;
+  /** Story 18.107. */
+  faixas?: FaixasDaLinha;
+}
+
+/**
+ * Story 18.46 — as linhas da API anterior à 18.83 (sem `lpPorAnuncio`): uma por
+ * rótulo `lpX` do nome da campanha. Saiu do `useLpPerformanceData` na Story
+ * 18.107 para o filtro Hot/Cold das colunas de faixa ter teste; a conta é a
+ * mesma de antes.
+ */
+export function montarLinhasDeLpPorRotulo(args: {
+  breakdown: readonly LinhaDoLpBreakdown[];
+  /** `useCrossReferenceLeads().leadsByLp`. */
+  leadsByLp: Record<string, LeadsPorTemperatura> | null | undefined;
+  publico: Publico;
+  /** Data para a regra do imposto (2026+). */
+  dataDoImposto: string;
+}): LpRow[] {
+  const { breakdown, publico } = args;
+  const lpTotals: Record<string, LpRow & { faixas: FaixasDaLinha }> = {};
+  // Leads do pixel por LP, já no recorte Hot/Cold (cada entry é LP×temperatura).
+  const pixelPorLp: Record<string, number> = {};
+
+  for (const entry of breakdown) {
+    // Story 18.46 (AC7): filtro de público pela temperatura do breakdown
+    if (publico !== "todos" && entry.temperature !== publico) continue;
+
+    const key = entry.lpName.toLowerCase();
+    if (!lpTotals[key]) {
+      lpTotals[key] = {
+        lpName: entry.lpName,
+        investimento: 0,
+        cliques: 0,
+        impressoes: 0,
+        conversoes: 0,
+        lpViews: 0,
+        leads: 0,
+        vendas: 0,
+        faturamento: 0,
+        ingressosUnicos: 0,
+        ingressosTotais: 0,
+        revenueUnico: 0,
+        revenueTotal: 0,
+        faixas: { ab: 0, c: 0, d: 0 },
+      };
+    }
+    const linha = lpTotals[key];
+    // Imposto Meta Ads de 12,15% (2026+): o spend cru da API não inclui. Aplica
+    // pra bater com o card de Investimento / Dados Diários (que já usam applyMetaAdsTax).
+    linha.investimento += applyMetaAdsTax(entry.spend, args.dataDoImposto);
+    linha.cliques += entry.clicks;
+    linha.impressoes += entry.impressions;
+    linha.conversoes += entry.clicks; // conversão = clique (chegada à LP)
+    linha.lpViews += entry.landingPageViews;
+    pixelPorLp[key] = (pixelPorLp[key] ?? 0) + (entry.pixelLeads ?? 0);
+    // Story 18.50: vendas/faturamento por LP (atribuídos no backend via co= →
+    // campanha). Somados respeitando o mesmo filtro de público do spend, já que
+    // cada entry é LP×temperatura — o ROAS por LP fica consistente com o gasto.
+    linha.vendas = (linha.vendas ?? 0) + (entry.vendas ?? 0);
+    linha.faturamento = (linha.faturamento ?? 0) + (entry.faturamento ?? 0);
+    // Story 18.60: Ing. Únicos/Totais + Fat. Único/Total por LP — somados sob o
+    // mesmo filtro de público (cada entry é LP×temperatura, já filtrado acima).
+    linha.ingressosUnicos = (linha.ingressosUnicos ?? 0) + (entry.ingressosUnicos ?? 0);
+    linha.ingressosTotais = (linha.ingressosTotais ?? 0) + (entry.ingressosTotais ?? 0);
+    linha.revenueUnico = (linha.revenueUnico ?? 0) + (entry.revenueUnico ?? 0);
+    linha.revenueTotal = (linha.revenueTotal ?? 0) + (entry.revenueTotal ?? 0);
+    // Story 18.107: as faixas na mesma chave (e no mesmo filtro) do Ing. Únicos.
+    acumularFaixas(linha.faixas, entry.faixas);
+  }
+
+  // Story 18.46 (AC6/AC7): leads por LP, respeitando o filtro de público.
+  // LP sem formulário (nenhum lead na planilha) conta pelo pixel.
+  for (const key of Object.keys(lpTotals)) {
+    const { leads, fonte } = leadsDaLp(args.leadsByLp?.[key], pixelPorLp[key] ?? 0, publico);
+    lpTotals[key].leads = leads;
+    lpTotals[key].leadsFonte = fonte;
+  }
+
+  // Story 18.46 (AC2): uma linha por LP, ordenado por investimento desc
+  return Object.values(lpTotals).sort((a, b) => b.investimento - a.investimento);
 }
 
 /**
