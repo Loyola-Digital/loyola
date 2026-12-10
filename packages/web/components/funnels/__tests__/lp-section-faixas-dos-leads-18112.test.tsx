@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, focusManager, onlineManager } from "@tanstack/react-query";
 import { LpPerformanceSection } from "@/components/funnels/launch-dashboard";
 import { RefreshDataButton } from "@/components/funnels/refresh-data-button";
 import { LpPerformanceTable } from "@/lib/components/funnels/lp-performance-table";
+import { useSaveLeadScoring } from "@/lib/hooks/use-lead-scoring";
+import { useLpPerformanceData } from "@/lib/hooks/useLpPerformanceData";
 import type { AnuncioDaLp, LpRow } from "@/lib/utils/lps-do-lancamento";
 import {
   montarRotaDeFaixas,
@@ -106,6 +109,9 @@ let semLpPorAnuncio = false;
 let pedidos: string[] = [];
 let faixas: (caminho: string) => Promise<unknown>;
 let lerAba: (id: string) => Promise<unknown>;
+let listar: () => Promise<unknown>;
+/** O PUT do Lead Scoring. */
+let salvar: () => unknown;
 /** Seguram a resposta de `/api/me` e a dos criativos, quando o teste quer a ordem. */
 let antesDoPapel: Promise<void>;
 let antesDosCriativos: Promise<void>;
@@ -137,7 +143,7 @@ async function responder(caminho: string): Promise<unknown> {
     return { id: "u1", role: papel };
   }
   if (u.pathname.endsWith("/surveys")) return { surveys: [] };
-  if (u.pathname.endsWith("/spreadsheets")) return { spreadsheets: banco.funnel_spreadsheets };
+  if (u.pathname.endsWith("/spreadsheets")) return listar();
   if (u.pathname.endsWith("/creative-performance")) {
     await antesDosCriativos;
     const lpBreakdown = [{ lpName: "LPA", temperature: "hot", spend: 10, clicks: 1, impressions: 10, landingPageViews: 1 }];
@@ -151,6 +157,7 @@ async function responder(caminho: string): Promise<unknown> {
   if (/\/stages\/[^/]+$/.test(u.pathname)) return { id: S, lpLinks: {}, lpCampaignUrls: correcoes };
   if (u.pathname.endsWith("/resolve")) return { names: {} };
   if (u.pathname.endsWith("/invalidate-cache")) return {};
+  if (u.pathname.endsWith("/lead-scoring")) return salvar();
   throw erro(404, "Not Found");
 }
 
@@ -175,6 +182,8 @@ beforeEach(() => {
   lidasPelaApi.length = 0;
   faixas = pelaRotaReal;
   antesDoPapel = antesDosCriativos = Promise.resolve();
+  listar = async () => ({ spreadsheets: banco.funnel_spreadsheets });
+  salvar = () => ({});
   lerAba = async (id) => {
     if (papel === "guest") throw erro(403, "Acesso negado");
     const aba = abas.get(id);
@@ -208,6 +217,8 @@ afterEach(() => {
   cleanup();
   client.clear();
   apiClient.mockReset();
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   vi.useRealTimers();
 });
 
@@ -351,6 +362,8 @@ describe("Story 18.112 — da rota até a célula", () => {
   });
 
   // AC4, AC10 (k). Mutação: ligar em toda etapa que não é Paga (a `application` usa a mesma tabela).
+  // QA da 18.111, Q22. Mutação: a seção converter o `stageType` antes da regra das faixas → a
+  // etapa de evento vira "paid" e as três colunas voltam.
   it.each(["event_capture", "application", "paid", undefined] as const)("etapa %s: sem as colunas da Gratuita e sem pedido", async (stageType) => {
     render(tela({ stageType }));
     await waitFor(() => expect(linhaDe(LP_A)).toBeTruthy(), { timeout: 10_000 });
@@ -378,7 +391,7 @@ describe("Story 18.112 — '—' com motivo, nunca 0 sem conta (AC7)", () => {
     }
   });
 
-  it("1. API antiga: 404 da rota, ou 200 sem as três `colunas`", async () => {
+  it("1. API antiga: 404 da rota, ou 200 sem as três `colunas`, ou sem o campo", async () => {
     faixas = async () => { throw erro(404, "Not Found"); };
     const { unmount } = render(tela());
     await comMotivo(MOTIVO_API);
@@ -386,6 +399,12 @@ describe("Story 18.112 — '—' com motivo, nunca 0 sem conta (AC7)", () => {
     unmount();
     client.clear();
     faixas = async () => resposta({ colunas: ["ab", "d"] });
+    const segunda = render(tela());
+    await comMotivo(MOTIVO_API);
+    tudoCom(MOTIVO_API);
+    segunda.unmount();
+    client.clear();
+    faixas = async () => resposta({ colunas: undefined });
     render(tela());
     await comMotivo(MOTIVO_API);
     tudoCom(MOTIVO_API);
@@ -579,6 +598,251 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     await pronta();
     expect(valores(linhaDe(LP_A))).toEqual(["1", "1", "0", "0"]); // p5
     expect(valores(linhaDe(LP_B))).toEqual(["2", "1", "1", "0"]); // p6 e p7, agora no cadastro do dia 20
+  });
+
+  // ── QA REL-001: a tela aberta há mais de 30 s ────────────────
+  const chegaUmLead = () => {
+    abas.set("leads1", { headers: CAB_1, rows: [...LEADS_1, l1("29/11/2026", "p12@exemplo.test", "", B1, "hot")] });
+    abas.set("pesq", { headers: abas.get("pesq")!.headers, rows: [...RESPOSTAS, ["p12@exemplo.test", "", "D"]] });
+  };
+  /** Tudo o que a linha chegou a mostrar com número nas faixas, sem repetir. */
+  const observar = (nome: string) => {
+    const vistos = new Set<string>();
+    const olhar = () => {
+      const tr = linhaDe(nome);
+      if (tr && valores(tr)[1] !== "—") vistos.add(valores(tr).join("/"));
+    };
+    const obs = new MutationObserver(olhar);
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return { vistos, parar: () => obs.disconnect() };
+  };
+
+  // O caso do QA. Mutações: pedir as faixas sem reler as abas; reler sem segurar o pedido.
+  it("outro período 10 minutos depois: relê as abas, e só então pede as faixas, uma vez", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    const p = portao();
+    const normal = lerAba;
+    lerAba = async (id) => { if (id === "leads2") await p.espera; return normal(id); };
+    rerender(tela({ days: 19 }));
+    const { vistos, parar } = observar(LP_B);
+    await waitFor(() => expect(pedidos).toContain("fim:leads1"), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidosDeFaixas()).toEqual([]);
+    expect(valores(linhaDe(LP_B)).slice(1)).toEqual(["—", "—", "—"]);
+    expect(titulos(linhaDe(LP_B))).toEqual([null, null, null]); // carregando, e não um erro
+    p.abrir();
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["3", "1", "1", "1"]), { timeout: 10_000 });
+    await umPouco();
+    parar();
+    expect([...vistos]).toEqual(["3/1/1/1"]);
+    expect(pedidos).toEqual(["aba:leads1", "aba:leads2", "fim:leads1", "fim:leads2", "faixas:19:2026-11-30"]);
+  });
+
+  // Mutação: reler em toda troca, mesmo com as abas recém-lidas.
+  it("outro período logo em seguida: não relê as abas; de volta ao primeiro, nem pede de novo", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:00:29-03:00"));
+    rerender(tela({ days: 19 }));
+    await waitFor(() => expect(valores(linhaDe(LP_A))).toEqual(["1", "1", "0", "0"]), { timeout: 10_000 });
+    rerender(tela());
+    await waitFor(() => expect(valores(linhaDe(LP_A))).toEqual(["6", "2", "2", "1"]), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidos).toEqual(["faixas:19:2026-11-30"]);
+  });
+
+  // Mutações: o pedido das faixas com validade própria; reler por idade, sem pedido a fazer.
+  it("a tela parada, ou só com um filtro, 10 minutos depois: nada é relido, e o par na tela é o mesmo", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    rerender(tela());
+    fireEvent.click(screen.getByRole("button", { name: /Hot/ }));
+    await umPouco();
+    expect(valores(linhaDe(LP_B))).toEqual(["3", "1", "0", "0"]);
+    expect(pedidos).toEqual([]);
+  });
+
+  // Mutação: a idade pela aba mais nova.
+  it("outra parte da tela releu UMA das abas: as outras são relidas antes do pedido", async () => {
+    render(tela());
+    await pronta();
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    await client.refetchQueries({ queryKey: ["google-sheets-data", "leads2"] });
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["4", "1", "0", "1"]), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidosDeFaixas()).toHaveLength(1);
+    expect(pedidos.at(-1)).toBe("faixas:30:2026-11-30");
+    expect(pedidos.filter((x) => x === "aba:leads1")).toHaveLength(1);
+  });
+
+  // Mutação: contar a idade só pela hora de cada aba → com uma aba lenta, relê para sempre.
+  it("uma aba que leva mais de 30 s: uma releitura, um pedido, sem laço", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    const normal = lerAba;
+    lerAba = async (id) => {
+      const dados = await normal(id);
+      if (id === "leads2") {
+        await umPouco();
+        vi.setSystemTime(Date.now() + 40_000);
+      }
+      return dados;
+    };
+    rerender(tela({ days: 19 }));
+    await waitFor(() => expect(pedidosDeFaixas()).toHaveLength(1), { timeout: 10_000 });
+    await pronta();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(pedidos).toEqual(["aba:leads1", "aba:leads2", "fim:leads1", "fim:leads2", "faixas:19:2026-11-30"]);
+  });
+
+  it("a releitura falhou: '—' com o motivo da planilha, sem pedido e sem tentar em laço; o Atualizar traz de volta", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    const boa = abas.get("leads2")!;
+    abas.delete("leads2");
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    rerender(tela({ days: 19 }));
+    await comMotivo(MOTIVO_PLANILHA);
+    tudoCom(MOTIVO_PLANILHA);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(pedidos).toEqual(["aba:leads1", "aba:leads2", "fim:leads1"]);
+    abas.set("leads2", boa);
+    fireEvent.click(screen.getByRole("button", { name: /Atualizar/ }));
+    await waitFor(() => expect(valores(linhaDe(LP_A))).toEqual(["1", "1", "0", "0"]), { timeout: 10_000 });
+    expect(pedidosDeFaixas()).toHaveLength(1);
+  });
+
+  // QA Q20 e Q21. Mutações: a `sales` fora da espera, da versão, da idade ou da releitura.
+  it("sem planilha `leads`: a `sales` também é relida antes do pedido, no período e no Atualizar", async () => {
+    banco.funnel_spreadsheets = [planilha("leads1", "sales", MAPA_1, "2026-11-01")];
+    const { rerender } = render(tela());
+    await pronta();
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    rerender(tela({ days: 19 }));
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["3", "1", "1", "1"]), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidos).toEqual(["aba:leads1", "fim:leads1", "faixas:19:2026-11-30"]);
+
+    abas.set("leads1", { headers: CAB_1, rows: LEADS_1 });
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:10-03:00"));
+    fireEvent.click(screen.getByRole("button", { name: /Atualizar/ }));
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["2", "1", "1", "0"]), { timeout: 10_000 });
+    expect(pedidos).toEqual(["aba:leads1", "fim:leads1", "faixas:19:2026-11-30"]);
+  });
+
+  // QA Q17. Mutação: a listagem fora da versão.
+  it("só a listagem mudou (outra coluna mapeada, as mesmas abas): as faixas são pedidas de novo", async () => {
+    render(tela());
+    await pronta();
+    pedidos = [];
+    // Sem o telefone, p6 deixa de casar. As abas e os ids são os mesmos.
+    banco.funnel_spreadsheets = [planilha("leads1", "leads", { ...MAPA_1, phone: "" }, "2026-11-01"), planilha("leads2", "leads", MAPA_2, "2026-11-02")];
+    vi.setSystemTime(new Date("2026-11-30T12:00:10-03:00"));
+    await client.invalidateQueries({ queryKey: ["funnel-spreadsheets"] });
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["3", "0", "0", "0"]), { timeout: 10_000 });
+    expect(pedidos).toEqual(["faixas:30:2026-11-30"]);
+  });
+
+  // QA Q18 e Q19. Mutações: a listagem fora da espera; fora da falha.
+  it("no Atualizar, a listagem por último: o pedido espera; se ela falha, '—' com o motivo e nenhum pedido", async () => {
+    render(tela());
+    await pronta();
+    pedidos = [];
+    const p = portao();
+    const normal = listar;
+    listar = async () => { await p.espera; return normal(); };
+    vi.setSystemTime(new Date("2026-11-30T12:00:10-03:00"));
+    const atualizar = () => fireEvent.click(screen.getByRole("button", { name: /Atualizar|Atualizando/ }));
+    atualizar();
+    await waitFor(() => expect(pedidos).toEqual(expect.arrayContaining(["fim:leads1", "fim:leads2"])), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidosDeFaixas()).toEqual([]);
+    p.abrir();
+    await waitFor(() => expect(pedidosDeFaixas()).toHaveLength(1), { timeout: 10_000 });
+    await pronta();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Atualizar" })).toBeTruthy());
+
+    listar = async () => { throw erro(500, "banco fora do ar"); };
+    atualizar();
+    await comMotivo(MOTIVO_PLANILHA);
+    tudoCom(MOTIVO_PLANILHA);
+    await umPouco();
+    expect(pedidosDeFaixas()).toHaveLength(1);
+  });
+
+  // QA Q22 e Q36. Mutação: `refetchOnWindowFocus` ou `refetchOnReconnect` no padrão → um
+  // pedido em paralelo com as abas, e outro depois delas.
+  it.each([
+    ["a janela volta ao foco", () => { focusManager.setFocused(false); focusManager.setFocused(true); }],
+    ["a conexão volta", () => { onlineManager.setOnline(false); onlineManager.setOnline(true); }],
+  ])("%s 10 minutos depois: as abas, e só então um pedido", async (_caso, voltar) => {
+    render(tela());
+    await pronta();
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    act(voltar);
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["4", "1", "0", "1"]), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidos).toEqual(["aba:leads1", "aba:leads2", "fim:leads1", "fim:leads2", "faixas:30:2026-11-30"]);
+  });
+
+  // QA Q25: a aba Meta Ads TESTE chama o hook sem a opção. Mutação: ligada por padrão.
+  it("quem não pede as faixas não faz o pedido nem relê as abas", async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, rerender } = renderHook(({ days }) => useLpPerformanceData({ projectId: P, funnelId: F, stageId: S, days }), {
+      wrapper, initialProps: { days: 30 },
+    });
+    await waitFor(() => expect(result.current.lps.find((l) => l.lpKey === LP_A)?.leads).toBe(6), { timeout: 10_000 });
+    vi.setSystemTime(new Date("2026-11-30T12:10:00-03:00"));
+    pedidos = [];
+    rerender({ days: 19 });
+    await waitFor(() => expect(result.current.lps.find((l) => l.lpKey === LP_A)?.leads).toBe(1), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidos).toEqual([]);
+    expect(result.current.faixasDosLeads).toBeUndefined();
+  });
+
+  // QA REL-002. Mutação: salvar sem invalidar as faixas.
+  it("salvar o Lead Scoring e voltar em menos de 30 s: as faixas da configuração nova", async () => {
+    const schema = banco.stage_lead_scoring_schemas;
+    banco.stage_lead_scoring_schemas = [];
+    const { unmount } = render(tela());
+    await comMotivo(/^Conecte a pesquisa/);
+    unmount(); // a aba Lead Scoring é outra: a tabela sai da tela
+    const porDia = (etapa: string) => ["lead-scoring-faixas-por-dia", P, F, etapa, 30, "2026-11-30"];
+    client.setQueryData(porDia(S), {});
+    client.setQueryData(porDia(OUTRA_ETAPA), {});
+    salvar = () => { banco.stage_lead_scoring_schemas = schema; return {}; };
+    vi.setSystemTime(new Date("2026-11-30T12:00:10-03:00"));
+    const { result, unmount: sair } = renderHook(() => useSaveLeadScoring(P, F, S), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await act(() => result.current.mutateAsync({ surveyId: SURVEY, schemaJson: {} }));
+    sair();
+    expect(client.getQueryState(porDia(S))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(porDia(OUTRA_ETAPA))?.isInvalidated).toBe(false);
+    pedidos = [];
+    render(tela());
+    await pronta();
+    expect(valores(linhaDe(LP_A))).toEqual(["6", "2", "2", "1"]);
+    expect(pedidos).toEqual(["faixas:30:2026-11-30"]);
   });
 
   // Mutações: `hoje` fora das dependências da contagem (o Leads fica em ontem);

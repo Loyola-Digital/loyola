@@ -31,7 +31,7 @@ import {
   hojeNoNavegador,
   type LeadsPorTemperatura,
 } from "@/lib/utils/contagem-de-leads";
-import type { LeituraDosLeads } from "@/lib/utils/faixas-por-lp";
+import type { PlanilhasDosLeads } from "@/lib/hooks/use-faixas-dos-leads-por-lp";
 
 // Story 18.47: extrai um mapa ad_id (content/utm_content) → Ad Name de uma aba
 // (leads OU sales). Usado para nomear as respostas da pesquisa (que só têm
@@ -101,7 +101,7 @@ interface CrossReferencedLeads {
    * pesquisa não entra). Quem compara outra conta com a destes leads espera o
    * `ok` sem `relendo`, e refaz a conta quando a `versao` muda.
    */
-  planilhasDosLeads: { leitura: LeituraDosLeads; relendo: boolean; versao: string };
+  planilhasDosLeads: PlanilhasDosLeads;
   isLoading: boolean;
   error?: string;
 }
@@ -332,13 +332,19 @@ export function useCrossReferenceLeads({
   const leiturasDosLeads = !semPlanilhaDeLeads ? [abasDeLeads] : salesSheet ? [salesSheetQuery] : [];
   const leituraFalhou = !!spreadsheetsQuery.error || leiturasDosLeads.some((l) => !!l.error);
   const leituraPendente = !spreadsheetsQuery.data || leiturasDosLeads.some((l) => l.isLoading);
-  const planilhasDosLeads = {
-    leitura: (leituraFalhou ? "falhou" : leituraPendente ? "carregando" : "ok") as LeituraDosLeads,
+  const planilhasDosLeads: PlanilhasDosLeads = {
+    leitura: leituraFalhou ? "falhou" : leituraPendente ? "carregando" : "ok",
     relendo: spreadsheetsQuery.isFetching || leiturasDosLeads.some((l) => l.isFetching),
     versao: [
       spreadsheetsQuery.dataUpdatedAt,
       semPlanilhaDeLeads ? `${salesSheet?.id ?? ""}:${salesSheetQuery.dataUpdatedAt}` : `${idsDasPlanilhas}:${abasDeLeads.versao}`,
     ].join("|"),
+    lidasEm: !semPlanilhaDeLeads ? abasDeLeads.lidasEm : salesSheet ? salesSheetQuery.dataUpdatedAt : Infinity,
+    reler: () =>
+      Promise.all([
+        spreadsheetsQuery.refetch(),
+        !semPlanilhaDeLeads ? abasDeLeads.reler() : salesSheet ? salesSheetQuery.refetch() : undefined,
+      ]),
   };
 
   // Story 18.63: diagnóstico do estado das faixas (só client-side data).

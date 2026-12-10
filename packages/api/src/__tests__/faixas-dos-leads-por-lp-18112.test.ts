@@ -145,6 +145,23 @@ describe("Story 18.112 — rota lead-scoring/faixas-por-lp", () => {
   });
 
   // Mutação: ordenar por anúncio no empate, ou inverter a ordem no mesmo dia.
+  // QA Q12. Mutação: por telefone, o último lead vence.
+  it("(c) só telefone, dois leads da mesma pessoa: também no do dia mais antigo", async () => {
+    planilhas.set("leads1", {
+      headers: CABECALHO,
+      rows: [
+        lead({ dia: "20/11/2026", fone: "11900000002", ad: AD3 }),
+        lead({ dia: "05/11/2026", fone: "+55 (11) 90000-0002", ad: AD1 }),
+        lead({ dia: "12/11/2026", fone: "5511900000002", ad: AD2 }),
+      ],
+    });
+    respostas(["", "11 90000-0002", "C"]);
+    expect((await corpo()).porAnuncio).toEqual({
+      itens: [{ adId: AD1, todos: faixa(0, 1), hot: faixa(0, 1), cold: ZERO }],
+      respostas: 1, casadas: 1, semLinha: 0,
+    });
+  });
+
   it("(c) mesmo dia: a ordem da planilha", async () => {
     planilhas.set("leads1", {
       headers: CABECALHO,
@@ -225,6 +242,17 @@ describe("Story 18.112 — rota lead-scoring/faixas-por-lp", () => {
     expect(lidas.sort()).toEqual(["pesq", "vendas"]);
   });
 
+  // QA Q10. Mutação: a última `sales` no lugar da primeira, que é a do "Leads" na web.
+  it("(d) duas `sales`: a primeira da listagem, e só ela", async () => {
+    banco.funnel_spreadsheets = [planilha("vendas1", "sales"), planilha("vendas2", "sales")];
+    planilhas.set("vendas1", { headers: CABECALHO, rows: [lead({ email: "ana@exemplo.test", ad: AD1 })] });
+    planilhas.set("vendas2", { headers: CABECALHO, rows: [lead({ email: "ana@exemplo.test", ad: AD2 })] });
+    respostas(["ana@exemplo.test", "", "A"]);
+    const r = await corpo();
+    expect(r.porAnuncio.itens).toEqual([{ adId: AD1, todos: faixa(1), hot: faixa(1), cold: ZERO }]);
+    expect(lidas.sort()).toEqual(["pesq", "vendas1"]);
+  });
+
   // ── AC7, AC10 (g) ──
   const VAZIO = { itens: [], respostas: 0, casadas: 0, semLinha: 0 };
   const estado = async () => {
@@ -257,6 +285,11 @@ describe("Story 18.112 — rota lead-scoring/faixas-por-lp", () => {
     const semPessoa = { date: "data", utm_content: "content", utm_term: "term", utm_source: "source" };
     banco.funnel_spreadsheets = [planilha("leads1", "leads", { columnMapping: semPessoa })];
     expect(await estado()).toBe("sem_identificador");
+    // QA Q9: vazia E sem identificador, vale o motivo 5 do AC7, que vem antes do 6.
+    const comLead = planilhas.get("leads1")!;
+    planilhas.set("leads1", { headers: CABECALHO, rows: [] });
+    expect(await estado()).toBe("planilha_vazia");
+    planilhas.set("leads1", comLead);
     // Um dos dois basta; mapeado para um cabeçalho que sumiu não conta.
     banco.funnel_spreadsheets = [planilha("leads1", "leads", { columnMapping: { ...semPessoa, phone: "fone" } })];
     expect(await estado()).toBe("ok");

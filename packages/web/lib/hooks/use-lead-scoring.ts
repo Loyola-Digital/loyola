@@ -74,6 +74,13 @@ export function useSaveLeadScoring(
       queryClient.invalidateQueries({
         queryKey: ["lead-scoring-results", projectId, funnelId, stageId],
       });
+      // Story 18.112 (QA REL-002): as faixas por LP e por dia saem desta configuração.
+      queryClient.invalidateQueries({
+        queryKey: ["lead-scoring-faixas-por-lp", projectId, funnelId, stageId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["lead-scoring-faixas-por-dia", projectId, funnelId, stageId],
+      });
     },
   });
 }
