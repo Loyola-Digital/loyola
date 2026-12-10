@@ -72,6 +72,12 @@ function celulasDaConsolidada(container: HTMLElement): { corpo: HTMLElement[]; t
   const total = container.querySelectorAll("tfoot tr td")[i] as HTMLElement;
   return { corpo, total };
 }
+/** A célula do Total de uma coluna, pelo rótulo exato do cabeçalho. */
+function celulaDoTotal(container: HTMLElement, rotulo: string): HTMLElement {
+  const i = [...container.querySelectorAll("thead th")].findIndex((th) => th.textContent?.trim() === rotulo);
+  expect(i).toBeGreaterThan(-1);
+  return container.querySelectorAll("tfoot tr td")[i] as HTMLElement;
+}
 const titulo = (td: HTMLElement) => td.querySelector("span")?.getAttribute("title") ?? null;
 
 describe("Story 18.110 — a Consolidada por LP na tabela", () => {
@@ -87,12 +93,14 @@ describe("Story 18.110 — a Consolidada por LP na tabela", () => {
     expect(titulo(corpo[2]!)).toMatch(/sem link resolvido/);
   });
 
-  // Mutação T3: o Total dividir pela soma das linhas (7 ÷ 150 = 4.67%).
-  it("o Total: Ing. Únicos do Total (7, com a linha sem link) ÷ conjunto (120), nunca a soma", () => {
+  // Mutação T3: o Total dividir pela soma das linhas (6 ÷ 150 = 4.00%).
+  // Story 18.111: o numerador é o das LPs medidas (6); era 7, com a linha sem link (5.83%).
+  it("o Total: Ing. Únicos das LPs medidas (6) ÷ conjunto (120), nunca a soma; a coluna Ing. Únicos segue em 7", () => {
     const { container } = render(
       <LpPerformanceTable rows={LINHAS} stageType="paid" vendasPorLp={VENDAS_OK} visitasDasLps={VISITAS} filtrosDaConsolidada={TODOS} />,
     );
-    expect(celulasDaConsolidada(container).total.textContent).toBe("5.83%");
+    expect(celulasDaConsolidada(container).total.textContent).toBe("5.00%");
+    expect(celulaDoTotal(container, "Ing. Únicos").textContent).toBe("7");
   });
 
   // Mutação T4: a tabela não repassar `filtrosDaConsolidada` às contas.
@@ -200,7 +208,124 @@ describe("Story 18.110 — as visitas chegam depois das linhas", () => {
     const { container, rerender } = render(tabela({ tipo: "carregando" }));
     expect(celulasDaConsolidada(container).total.textContent).toBe("—");
     rerender(tabela(VISITAS));
-    expect(celulasDaConsolidada(container).total.textContent).toBe("5.83%");
+    expect(celulasDaConsolidada(container).total.textContent).toBe("5.00%");
+  });
+});
+
+// Story 18.111 — o fio do Total: cada linha chega com o seu `lpKey` e o seu
+// resultado, e a nota chega à célula. A regra está no teste da função.
+describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
+  const LP_FORA = "outra.com.br/captura";
+  const COM_FORA: LpRow[] = [...LINHAS, linha(LP_FORA, { ingressosUnicos: 5, ingressosTotais: 6, leads: 7 })];
+  const VISITAS_COM_FORA: EstadoDasVisitasPorPagina = {
+    ...VISITAS,
+    porLpKey: new Map([...VISITAS.porLpKey, [LP_FORA, { lpKey: LP_FORA, motivo: "fora_do_site", host: "outra.com.br" }]]),
+  };
+  const SEM_PLANILHA: VendasPorLpDaEtapa = { estado: "sem_planilha", semValor: 0, semAnuncio: 0 };
+  const NOTA_PAGA =
+    'Conta 6 de 7 ingressos únicos. Fora da conta: 1 da linha "Sem link resolvido" (não há página para medir).';
+  const NOTA_GRATUITA = 'Conta 50 de 53 leads. Fora da conta: 3 da linha "Sem link resolvido" (não há página para medir).';
+
+  type Props = Parameters<typeof LpPerformanceTable>[0];
+  const tabela = (extra: Partial<Props> = {}) => (
+    <LpPerformanceTable
+      rows={LINHAS}
+      stageType="paid"
+      vendasPorLp={VENDAS_OK}
+      visitasDasLps={VISITAS}
+      filtrosDaConsolidada={TODOS}
+      {...extra}
+    />
+  );
+  const totalDe = (container: HTMLElement) => {
+    const { total } = celulasDaConsolidada(container);
+    return [total.textContent, titulo(total)];
+  };
+
+  // Mutação F1: não passar a `nota` à célula. F2: a nota sem o `cursor-help`.
+  it("(f) Paga: a nota e o cursor na célula do Total, e só nela", () => {
+    const { container } = render(tabela());
+    const { corpo, total } = celulasDaConsolidada(container);
+    expect(totalDe(container)).toEqual(["5.00%", NOTA_PAGA]);
+    expect(total.querySelector("span")!.className).toBe("cursor-help");
+    expect(titulo(corpo[0]!)).toBeNull();
+    expect(container.querySelectorAll(`[title*="Fora da conta"]`)).toHaveLength(1);
+  });
+
+  // Mutação F3: o Total da Gratuita somar os ingressos. F4: a unidade fixa na da Paga.
+  it("(g) Gratuita: 50 ÷ 120, com a nota em leads; a coluna Leads segue em 53", () => {
+    const { container } = render(tabela({ stageType: "free", vendasPorLp: undefined }));
+    expect(totalDe(container)).toEqual(["41.67%", NOTA_GRATUITA]);
+    expect(celulaDoTotal(container, "Leads").textContent).toBe("53");
+  });
+
+  it("(b) LP em outro site: fora do numerador, dentro da coluna Ing. Únicos", () => {
+    const { container } = render(tabela({ rows: COM_FORA, visitasDasLps: VISITAS_COM_FORA }));
+    expect(totalDe(container)).toEqual([
+      "5.00%",
+      `Conta 6 de 12 ingressos únicos. Fora da conta: 1 da linha "Sem link resolvido" (não há página para medir) e 5 de LPs em outro site (o Plausible do projeto mede só ${SITE}).`,
+    ]);
+    expect(celulaDoTotal(container, "Ing. Únicos").textContent).toBe("12");
+  });
+
+  it("nada de fora: o número sem tooltip e sem cursor de ajuda", () => {
+    const { container } = render(tabela({ rows: LINHAS.slice(0, 2) }));
+    expect(totalDe(container)).toEqual(["5.00%", null]);
+    expect(celulasDaConsolidada(container).total.querySelector("span")!.className).toBe("");
+  });
+
+  // Mutação F5: a tabela mandar 0 no lugar de `null` sem atribuição de venda → "0.00%".
+  it("Paga sem atribuição de venda, com a 'Sem link': '—' com o motivo, sem a nota", () => {
+    const { container } = render(tabela({ vendasPorLp: SEM_PLANILHA }));
+    expect(totalDe(container)).toEqual(["—", MOTIVO_SEM_VENDAS_POR_LP.sem_planilha]);
+  });
+
+  // Mutação F6/F7: o cabeçalho sem a frase nova, na Paga ou na Gratuita.
+  it.each(["paid", "free"] as const)("o cabeçalho diz o que o Total conta (%s)", (stageType) => {
+    const { container } = render(tabela({ stageType }));
+    const th = [...container.querySelectorAll("thead th")].find((t) => t.textContent?.includes("Tx Conv. Consolidada"))!;
+    expect(th.getAttribute("title")).toMatch(
+      /O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas\. O Total conta só as LPs medidas pelo Plausible do projeto: a linha "Sem link resolvido" e as LPs em outro site ficam fora$/,
+    );
+  });
+
+  // Só UMA prop muda em cada `rerender`; as outras são os mesmos objetos, então
+  // só a dependência dela refaz o memo. (`visitasDasLps` já está coberta acima.)
+  describe("as dependências do memo do Total", () => {
+    // Mutação D1: sem `rows`.
+    it("as linhas mudam → outro número e outra nota", () => {
+      const { container, rerender } = render(tabela());
+      rerender(tabela({ rows: [linha(LP_A, { ingressosUnicos: 10 }), LINHAS[1]!, linha(CHAVE_SEM_LINK, { ingressosUnicos: 3 })] }));
+      expect(totalDe(container)).toEqual([
+        "10.00%",
+        'Conta 12 de 15 ingressos únicos. Fora da conta: 3 da linha "Sem link resolvido" (não há página para medir).',
+      ]);
+    });
+
+    // Mutação D2: sem `isPaid`.
+    it("a etapa muda de Paga para Gratuita → Leads", () => {
+      const { container, rerender } = render(tabela());
+      rerender(tabela({ stageType: "free" }));
+      expect(totalDe(container)).toEqual(["41.67%", NOTA_GRATUITA]);
+    });
+
+    // Mutação D3: sem `motivoSemVendas`.
+    it("a atribuição de venda chega depois → do motivo ao número", () => {
+      const { container, rerender } = render(tabela({ vendasPorLp: SEM_PLANILHA }));
+      expect(totalDe(container)[0]).toBe("—");
+      rerender(tabela());
+      expect(totalDe(container)).toEqual(["5.00%", NOTA_PAGA]);
+    });
+
+    // Mutação D4: sem `filtrosDaConsolidada`.
+    it("o filtro liga → '—' com o motivo do filtro", () => {
+      const { container, rerender } = render(tabela());
+      rerender(tabela({ filtrosDaConsolidada: { publico: "hot", midia: "todos" } }));
+      expect(totalDe(container)).toEqual([
+        "—",
+        "As visitas da LP não se separam por Hot/Cold. Volte para Todos para ver a Consolidada.",
+      ]);
+    });
   });
 });
 

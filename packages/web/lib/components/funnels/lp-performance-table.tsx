@@ -88,6 +88,7 @@ import {
 import {
   consolidadaDaLinhaDeLp,
   consolidadaDoTotalDeLps,
+  type ConsolidadaDoTotal,
   type EstadoDasVisitasPorPagina,
   type FiltrosDaConsolidada,
 } from "@/lib/utils/consolidada-por-lp";
@@ -186,9 +187,9 @@ const COLUMN_TOOLTIPS = {
   txConvMidiaPagaFree: "(Leads da LP ÷ LP View da LP) × 100",
   // Story 18.110 (AC3, opção A do gestor): o numerador é o que a linha já mostra.
   txConvConsolidadaPaid:
-    "(Ingressos únicos atribuídos à LP pelo anúncio (co=) ÷ todos os visitantes únicos da LP (Plausible)) × 100. Ingresso orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas",
+    "(Ingressos únicos atribuídos à LP pelo anúncio (co=) ÷ todos os visitantes únicos da LP (Plausible)) × 100. Ingresso orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas. O Total conta só as LPs medidas pelo Plausible do projeto: a linha \"Sem link resolvido\" e as LPs em outro site ficam fora",
   txConvConsolidadaFree:
-    "(Leads atribuídos à LP pelo anúncio ÷ todos os visitantes únicos da LP (Plausible)) × 100. Lead orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas",
+    "(Leads atribuídos à LP pelo anúncio ÷ todos os visitantes únicos da LP (Plausible)) × 100. Lead orgânico ou sem rastreio não tem LP e não entra na linha. Por isso a soma das LPs fica abaixo da Consolidada da Dados diários. O Total usa os visitantes únicos do conjunto das LPs, não a soma das linhas. O Total conta só as LPs medidas pelo Plausible do projeto: a linha \"Sem link resolvido\" e as LPs em outro site ficam fora",
   roas: "Fat. Total ÷ Investimento",
   // Story 18.60 (Captação Paga)
   ingressosUnicos: "Compradores únicos de ingresso da LP (dedup por email, sem order bump), atribuídos via co= da venda → campanha da LP",
@@ -378,20 +379,30 @@ export function StatusDaLp({ status, campanhasAtivas }: { status?: "active" | "p
  * Story 18.91: a Consolidada sem número mostra "—" com o motivo no tooltip —
  * nunca 0% (AC4). As demais colunas saem como antes.
  * Story 18.110: o motivo é o do caso (`mensagemDaConsolidada`, com o `detalhe`).
+ * Story 18.111 (AC4): no Total com número, a `nota` diz o que ficou fora da conta.
  */
 function CelulaDeTaxa({
   chave,
   valor,
   kind,
   consolidada,
+  nota,
 }: {
   chave: LpSortKey;
   valor: number | null;
   kind: LpColKind;
   consolidada?: TxConvConsolidada;
+  nota?: string;
 }) {
   if (chave === "txConvConsolidada") {
     const taxa = consolidada ?? { valor: null, motivo: "pendente" as const };
+    if (nota) {
+      return (
+        <span className="cursor-help" title={nota}>
+          {formatCell(taxa.valor, kind)}
+        </span>
+      );
+    }
     return (
       <span className={taxa.motivo ? "cursor-help text-muted-foreground" : undefined} title={mensagemDaConsolidada(taxa)}>
         {formatCell(taxa.valor, kind)}
@@ -1016,17 +1027,18 @@ export function LpPerformanceTable({
     }, motivoSemVendas);
   }, [rows, isPaid, motivoSemVendas, mostrarFaixas, motivoFaixas]);
 
-  // Story 18.110 (AC4): resultado do Total ÷ visitantes únicos do conjunto das
-  // LPs visíveis — consulta própria na API, nunca a soma das linhas.
-  const consolidadaDoTotal: TxConvConsolidada = useMemo(
+  // Story 18.110 (AC4): visitantes únicos do conjunto das LPs visíveis no
+  // denominador — consulta própria na API, nunca a soma das linhas.
+  // Story 18.111 (AC1): no numerador, só as LPs medidas. Vão todas as linhas, e a
+  // função separa as de fora; sem atribuição de venda, cada uma vai com `null`.
+  const consolidadaDoTotal: ConsolidadaDoTotal = useMemo(
     () =>
       consolidadaDoTotalDeLps({
-        lpKeys: rows.map((r) => r.lpKey),
-        resultado: isPaid
-          ? motivoSemVendas
-            ? null
-            : rows.reduce((s, r) => s + (r.ingressosUnicos ?? 0), 0)
-          : rows.reduce((s, r) => s + (r.leads ?? 0), 0),
+        linhas: rows.map((r) => ({
+          lpKey: r.lpKey,
+          resultado: isPaid ? (motivoSemVendas ? null : (r.ingressosUnicos ?? 0)) : (r.leads ?? 0),
+        })),
+        unidade: isPaid ? "ingressos únicos" : "leads",
         motivoSemResultado: motivoSemVendas,
         estado: visitasDasLps,
         filtros: filtrosDaConsolidada,
@@ -1232,7 +1244,8 @@ export function LpPerformanceTable({
                       chave={col.key}
                       valor={totalsRow[col.key]}
                       kind={col.kind}
-                      consolidada={consolidadaDoTotal}
+                      consolidada={consolidadaDoTotal.taxa}
+                      nota={consolidadaDoTotal.nota}
                     />
                   )}
                 </TableCell>

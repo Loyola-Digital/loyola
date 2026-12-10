@@ -10,8 +10,9 @@
  * Regras:
  * - **Linha (AC3, opção A do gestor):** o resultado que a linha já mostra
  *   ("Ing. Únicos" na Paga, "Leads" na Gratuita) ÷ visitantes únicos da LP.
- * - **Total (AC4):** o resultado do Total ÷ visitantes únicos do CONJUNTO das
- *   LPs (consulta própria) — nunca a soma das linhas (a mesma pessoa vê a A e a B).
+ * - **Total (AC4; numerador da Story 18.111):** o resultado das LPs medidas ÷
+ *   visitantes únicos do CONJUNTO delas (consulta própria) — nunca a soma das
+ *   linhas (a mesma pessoa vê a A e a B).
  * - **Nunca um número que mistura bases (AC6):** modo rótulo e a linha "Sem
  *   link resolvido" não são uma página (`sem_url`); Hot/Cold ou Vídeo/Estático
  *   recortam o resultado mas não as visitas (`filtro_sem_visitas`).
@@ -25,7 +26,8 @@ import {
   type TxConvConsolidada,
 } from "@loyola-x/shared/src/taxa-conversao-lp";
 import { ehApiAtras, type ErroLido } from "@/lib/utils/mensagem-de-api-atras";
-import { CHAVE_SEM_LINK } from "@/lib/utils/lps-do-lancamento";
+import { fmtInt } from "@/lib/utils/format-number";
+import { CHAVE_SEM_LINK, ROTULO_SEM_LINK } from "@/lib/utils/lps-do-lancamento";
 import type { TipoDeMidia } from "@/lib/utils/filtro-de-midia-do-criativo";
 import type { RespostaVisitasDaLp, VisitasDaPagina } from "@/lib/utils/visitas-da-lp";
 
@@ -179,32 +181,84 @@ export function consolidadaDaLinhaDeLp(a: {
   return txConvConsolidada(a.resultado, pagina.visitantes);
 }
 
+/** O que o numerador do Total conta, no texto da nota: "Ing. Únicos" (Paga) ou "Leads" (Gratuita). */
+export type UnidadeDoTotal = "ingressos únicos" | "leads";
+
+/** A Consolidada do Total e, quando há número e algo ficou de fora da conta, a nota do tooltip. */
+export interface ConsolidadaDoTotal {
+  taxa: TxConvConsolidada;
+  nota?: string;
+}
+
+/** Story 18.111 (AC4): quanto entrou, quanto ficou de fora e por quê. Nada de fora → sem nota. */
+function notaDoQueFicouDeFora(a: {
+  medido: number;
+  semLink: number;
+  foraDoSite: number;
+  unidade: UnidadeDoTotal;
+  site: string;
+}): string | undefined {
+  const partes = [
+    ...(a.semLink > 0 ? [`${fmtInt(a.semLink)} da linha "${ROTULO_SEM_LINK}" (não há página para medir)`] : []),
+    ...(a.foraDoSite > 0
+      ? [`${fmtInt(a.foraDoSite)} de LPs em outro site (o Plausible do projeto mede só ${a.site})`]
+      : []),
+  ];
+  if (partes.length === 0) return undefined;
+  const total = a.medido + a.semLink + a.foraDoSite;
+  return `Conta ${fmtInt(a.medido)} de ${fmtInt(total)} ${a.unidade}. Fora da conta: ${partes.join(" e ")}.`;
+}
+
 /**
- * Consolidada do Total: resultado do Total da tabela ÷ visitantes únicos do
- * CONJUNTO das LPs (consulta própria). Os filtros valem como nas linhas (P-2).
+ * Consolidada do Total: resultado das LPs MEDIDAS ÷ visitantes únicos do
+ * CONJUNTO delas (consulta própria). Os filtros valem como nas linhas (P-2 da 18.110).
+ *
+ * Story 18.111 (AC1): numerador e denominador contam as mesmas LPs. A linha "Sem
+ * link resolvido" e as LPs em outro site não estão no conjunto, então o resultado
+ * delas também não entra. LP medida com 0 visitante entra: o conjunto a consultou.
  */
 export function consolidadaDoTotalDeLps(a: {
-  lpKeys: ReadonlyArray<string | undefined>;
-  resultado: number | null;
+  /** Todas as linhas da tabela. `resultado: null` = a Paga está sem atribuição de venda. */
+  linhas: ReadonlyArray<{ lpKey: string | undefined; resultado: number | null }>;
+  unidade: UnidadeDoTotal;
   motivoSemResultado?: SemResultado;
   estado: EstadoDasVisitasPorPagina;
   filtros?: FiltrosDaConsolidada;
-}): TxConvConsolidada {
-  if (a.lpKeys.length > 0 && a.lpKeys.every((k) => k === undefined)) return { valor: null, motivo: "sem_url" };
+}): ConsolidadaDoTotal {
+  const { linhas, estado } = a;
+  if (linhas.length > 0 && linhas.every((l) => l.lpKey === undefined)) return { taxa: { valor: null, motivo: "sem_url" } };
   const filtro = motivoDosFiltros(a.filtros);
-  if (filtro) return { valor: null, ...filtro };
-  const paginas = lpKeysDasVisitas(a.lpKeys.map((lpKey) => ({ lpKey })));
+  if (filtro) return { taxa: { valor: null, ...filtro } };
+  const paginas = lpKeysDasVisitas(linhas);
   // Só a linha "Sem link resolvido": não há página nenhuma para contar.
-  if (paginas.length === 0) return { valor: null, motivo: "sem_url", detalhe: SEM_LINK_DETALHE };
-  if (a.estado.tipo === "sem") return estadoSem(a.estado);
-  if (a.resultado === null) return semVendas(a.motivoSemResultado);
-  if (a.estado.tipo === "carregando") return { valor: null };
-  if (a.estado.erroConjunto) return { valor: null, motivo: "erro", detalhe: a.estado.erroConjunto };
-  if (a.estado.conjunto === null) {
+  if (paginas.length === 0) return { taxa: { valor: null, motivo: "sem_url", detalhe: SEM_LINK_DETALHE } };
+  if (estado.tipo === "sem") return { taxa: estadoSem(estado) };
+  if (linhas.some((l) => l.resultado === null)) return { taxa: semVendas(a.motivoSemResultado) };
+  if (estado.tipo === "carregando") return { taxa: { valor: null } };
+  if (estado.erroConjunto) return { taxa: { valor: null, motivo: "erro", detalhe: estado.erroConjunto } };
+  if (estado.conjunto === null) {
     // Todas as LPs fora do domínio do site: o conjunto nem foi consultado.
-    const primeira = paginas.map((k) => a.estado.tipo === "ok" && a.estado.porLpKey.get(k)).find((p) => p && "motivo" in p);
-    if (primeira && "motivo" in primeira) return foraDoSite(primeira.host, a.estado.site);
-    return { valor: null, motivo: "erro", detalhe: "A resposta das visitas veio sem o conjunto das LPs." };
+    const primeira = paginas.map((k) => estado.porLpKey.get(k)).find((p) => p && "motivo" in p);
+    if (primeira && "motivo" in primeira) return { taxa: foraDoSite(primeira.host, estado.site) };
+    return { taxa: { valor: null, motivo: "erro", detalhe: "A resposta das visitas veio sem o conjunto das LPs." } };
   }
-  return txConvConsolidada(a.resultado, a.estado.conjunto);
+  // Sem a LP na resposta não dá para saber se o conjunto a contou: "—", nunca um número.
+  if (paginas.some((k) => !estado.porLpKey.has(k))) {
+    return { taxa: { valor: null, motivo: "erro", detalhe: "A resposta das visitas não trouxe todas as LPs." } };
+  }
+
+  let medido = 0;
+  let semLink = 0;
+  let deOutroSite = 0;
+  for (const { lpKey, resultado } of linhas) {
+    const pagina = lpKey === undefined ? undefined : estado.porLpKey.get(lpKey);
+    // Depois da checagem acima, só a "Sem link resolvido" não tem página.
+    if (!pagina) semLink += resultado ?? 0;
+    else if ("motivo" in pagina) deOutroSite += resultado ?? 0;
+    else medido += resultado ?? 0;
+  }
+  const taxa = txConvConsolidada(medido, estado.conjunto);
+  if (taxa.valor === null) return { taxa };
+  const nota = notaDoQueFicouDeFora({ medido, semLink, foraDoSite: deOutroSite, unidade: a.unidade, site: estado.site });
+  return nota ? { taxa, nota } : { taxa };
 }

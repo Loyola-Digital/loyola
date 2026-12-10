@@ -1935,7 +1935,9 @@ function LpPerformanceSection({
           stageType={isPaid ? "paid" : "free"}
           vendasPorLp={vendasPorLp}
           // Story 18.107: Faixa A+B / C / D por LP (só a Paga mostra).
-          faixasPorLp={faixasPorLp}
+          // Story 18.111 (AC5): a etapa de evento não tem as colunas. A regra usa o
+          // `stageType` da seção: o convertido acima diz "paid" também para ela.
+          faixasPorLp={deveMostrarColunasDeFaixa(stageType, true) ? faixasPorLp : undefined}
           // Story 18.110: a Consolidada por LP (visitas do Plausible + filtros da seção).
           visitasDasLps={visitasDasLps}
           filtrosDaConsolidada={filtrosDaConsolidada}

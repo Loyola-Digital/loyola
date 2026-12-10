@@ -14,6 +14,7 @@ import {
   motivoDosFiltros,
   type EstadoDasVisitasPorPagina,
   type FiltrosDaConsolidada,
+  type UnidadeDoTotal,
 } from "../consolidada-por-lp";
 import { CHAVE_SEM_LINK } from "../lps-do-lancamento";
 import type { RespostaVisitasDaLp } from "../visitas-da-lp";
@@ -51,6 +52,20 @@ const OK = estadoDasVisitasPorPagina({
 
 const linha = (lpKey: string | undefined, resultado: number | null, estado: EstadoDasVisitasPorPagina = OK, filtros = TODOS) =>
   consolidadaDaLinhaDeLp({ lpKey, resultado, estado, filtros });
+
+/** O Total a partir das linhas (Story 18.111): `[lpKey, resultado]` de cada uma. */
+const total = (
+  linhas: [string | undefined, number | null][],
+  estado: EstadoDasVisitasPorPagina = OK,
+  { filtros = TODOS, unidade = "ingressos únicos" as UnidadeDoTotal, motivo = null as string | null } = {},
+) =>
+  consolidadaDoTotalDeLps({
+    linhas: linhas.map(([lpKey, resultado]) => ({ lpKey, resultado })),
+    unidade,
+    motivoSemResultado: motivo,
+    estado,
+    filtros,
+  });
 
 describe("estadoDasVisitasPorPagina — da resposta ao estado (AC5, AC7, AC9)", () => {
   it("resposta nova → ok, indexada pelo lpKey", () => {
@@ -197,8 +212,7 @@ describe("(e) cada motivo do AC7 vira '—' com o texto", () => {
     expect(r.valor).toBeNull();
     expect(r.motivo).toBe(motivo);
     expect(mensagemDaConsolidada(r)).toBe(detalhe ?? MENSAGEM_SEM_CONSOLIDADA[motivo]);
-    const t = consolidadaDoTotalDeLps({ lpKeys: [LP_A], resultado: 5, estado, filtros: TODOS });
-    expect(t.motivo).toBe(motivo);
+    expect(total([[LP_A, 5]], estado).taxa.motivo).toBe(motivo);
   });
 
   it("os motivos novos têm texto próprio", () => {
@@ -225,8 +239,7 @@ describe("o Total (AC4, AC6, P-2)", () => {
       }),
       pedida: PEDIDA,
     });
-    const t = consolidadaDoTotalDeLps({ lpKeys: [LP_A, LP_B], resultado: 3, estado, filtros: TODOS });
-    expect(t.valor).toBeCloseTo(20); // 3 ÷ 15; a soma daria 15%
+    expect(total([[LP_A, 1], [LP_B, 2]], estado).taxa.valor).toBeCloseTo(20); // 3 ÷ 15; a soma daria 15%
   });
 
   it("o conjunto falhou → Total '—' com erro; as linhas mantêm o número", () => {
@@ -240,23 +253,26 @@ describe("o Total (AC4, AC6, P-2)", () => {
       }),
       pedida: PEDIDA,
     });
-    expect(consolidadaDoTotalDeLps({ lpKeys: [LP_A], resultado: 3, estado, filtros: TODOS })).toEqual({
-      valor: null,
-      motivo: "erro",
-      detalhe: "O Plausible recusou a consulta do conjunto das LPs: timeout",
+    expect(total([[LP_A, 3]], estado)).toEqual({
+      taxa: {
+        valor: null,
+        motivo: "erro",
+        detalhe: "O Plausible recusou a consulta do conjunto das LPs: timeout",
+      },
     });
     expect(linha(LP_A, 3, estado).valor).toBeCloseTo(30);
   });
 
   it("P-2: Hot/Cold ou Vídeo/Estático no Total → filtro_sem_visitas", () => {
-    expect(consolidadaDoTotalDeLps({ lpKeys: [LP_A], resultado: 3, estado: OK, filtros: { publico: "hot", midia: "todos" } }).motivo).toBe(
-      "filtro_sem_visitas",
-    );
+    expect(total([[LP_A, 3]], OK, { filtros: { publico: "hot", midia: "todos" } }).taxa.motivo).toBe("filtro_sem_visitas");
+    expect(total([[LP_A, 3]], OK, { filtros: { publico: "todos", midia: "video" } }).taxa.motivo).toBe("filtro_sem_visitas");
   });
 
   it("modo rótulo → sem_url; só a linha sem link → sem_url", () => {
-    expect(consolidadaDoTotalDeLps({ lpKeys: [undefined, undefined], resultado: 3, estado: OK, filtros: TODOS }).motivo).toBe("sem_url");
-    expect(consolidadaDoTotalDeLps({ lpKeys: [CHAVE_SEM_LINK], resultado: 3, estado: OK, filtros: TODOS }).motivo).toBe("sem_url");
+    expect(total([[undefined, 1], [undefined, 2]])).toEqual({ taxa: { valor: null, motivo: "sem_url" } });
+    const soSemLink = total([[CHAVE_SEM_LINK, 3]]);
+    expect(soSemLink.taxa).toMatchObject({ valor: null, motivo: "sem_url" });
+    expect(soSemLink.nota).toBeUndefined();
   });
 
   it("todas as LPs fora do site (conjunto não consultado) → fora_do_site", () => {
@@ -265,7 +281,121 @@ describe("o Total (AC4, AC6, P-2)", () => {
       dados: resposta({ site: SITE, porPagina: [{ lpKey: LP_FORA, motivo: "fora_do_site", host: "outra.com.br" }], conjunto: null }),
       pedida: PEDIDA,
     });
-    expect(consolidadaDoTotalDeLps({ lpKeys: [LP_FORA], resultado: 3, estado, filtros: TODOS }).motivo).toBe("fora_do_site");
+    const esperado = {
+      taxa: {
+        valor: null,
+        motivo: "fora_do_site",
+        detalhe: `Esta LP está em outra.com.br, e o Plausible do projeto mede ${SITE}.`,
+      },
+    };
+    expect(total([[LP_FORA, 3]], estado)).toEqual(esperado);
+    // Story 18.111 (AC3): com a "Sem link" junto, nada foi medido: o mesmo motivo, nunca 0%.
+    expect(total([[LP_FORA, 3], [CHAVE_SEM_LINK, 2]], estado)).toEqual(esperado);
+  });
+});
+
+// Cada caso diz a mutação que o derruba (Dev Agent Record da 18.111).
+describe("Story 18.111 — o Total conta só as LPs medidas", () => {
+  /** A (100) e B (50) medidas, uma LP em outro site; conjunto 120. */
+  const estadoCom = (extra: Partial<NonNullable<RespostaVisitasDaLp["paginas"]>> = {}) =>
+    estadoDasVisitasPorPagina({
+      carregando: false,
+      dados: resposta({
+        site: SITE,
+        porPagina: [
+          { lpKey: LP_A, caminho: "/a", visitantes: 100 },
+          { lpKey: LP_B, caminho: "/b", visitantes: 50 },
+          { lpKey: LP_FORA, motivo: "fora_do_site", host: "outra.com.br" },
+        ],
+        conjunto: 120,
+        ...extra,
+      }),
+      pedida: PEDIDA,
+    });
+  const MISTO = estadoCom();
+
+  // Mutação M1: a "Sem link" de volta no numerador → 7 ÷ 120.
+  it("(a) com a linha 'Sem link': o resultado dela fica fora", () => {
+    expect(total([[LP_A, 4], [LP_B, 2], [CHAVE_SEM_LINK, 1]], MISTO).taxa.valor).toBeCloseTo((6 / 120) * 100);
+  });
+
+  // Mutação M2: a LP em outro site de volta no numerador → 11 ÷ 120.
+  it("(b) com uma LP em outro site: o resultado dela fica fora", () => {
+    expect(total([[LP_A, 4], [LP_B, 2], [LP_FORA, 5]], MISTO).taxa.valor).toBeCloseTo((6 / 120) * 100);
+  });
+
+  // Mutação M3: sem a checagem da LP ausente → 4 ÷ 120, com base incerta.
+  it("(c) LP que a resposta não trouxe: '—' com erro, nunca um número", () => {
+    const porPagina = [{ lpKey: LP_A, caminho: "/a", visitantes: 100 }];
+    expect(total([[LP_A, 4], [LP_B, 2]], estadoCom({ porPagina }))).toEqual({
+      taxa: { valor: null, motivo: "erro", detalhe: "A resposta das visitas não trouxe todas as LPs." },
+    });
+    // O erro do conjunto, quando vem, é o que aparece (v1 com caminho reservado).
+    expect(total([[LP_A, 4], [LP_B, 2]], estadoCom({ porPagina, conjunto: null, erroConjunto: "caminho reservado" }))).toEqual({
+      taxa: { valor: null, motivo: "erro", detalhe: "caminho reservado" },
+    });
+  });
+
+  // Mutação M4: exigir visitantes > 0 para contar a linha → 4 ÷ 100.
+  it("(e) P-2: a LP medida com 0 visitante e resultado > 0 entra no numerador, sem nota", () => {
+    const estado = estadoCom({
+      porPagina: [
+        { lpKey: LP_A, caminho: "/a", visitantes: 100 },
+        { lpKey: LP_B, caminho: "/b", visitantes: 0 },
+      ],
+      conjunto: 100,
+    });
+    expect(linha(LP_B, 2, estado)).toEqual({ valor: null });
+    const t = total([[LP_A, 4], [LP_B, 2]], estado);
+    expect(t.taxa.valor).toBeCloseTo(6);
+    expect(t.nota).toBeUndefined();
+  });
+
+  it("linhas medidas com resultado 0: 0% é conta feita", () => {
+    expect(total([[LP_A, 0], [LP_B, 0]], MISTO)).toEqual({ taxa: { valor: 0 } });
+  });
+
+  // Mutação M5: a nota sem depender de haver número.
+  it("conjunto com 0 visitante: '—' sem motivo e sem nota", () => {
+    expect(total([[LP_A, 4], [LP_B, 2], [CHAVE_SEM_LINK, 1]], estadoCom({ conjunto: 0 }))).toEqual({ taxa: { valor: null } });
+  });
+
+  // Mutação M6: `resultado: null` contado como 0 → 0,00%.
+  it("Paga sem atribuição de venda: '—' com o motivo das vendas, nunca 0%", () => {
+    expect(total([[LP_A, null], [CHAVE_SEM_LINK, null]], MISTO, { motivo: "Conecte a planilha" })).toEqual({
+      taxa: { valor: null, motivo: "sem_vendas", detalhe: "Conecte a planilha" },
+    });
+  });
+
+  it("carregando: '—' sem motivo e sem nota", () => {
+    expect(total([[LP_A, 4], [CHAVE_SEM_LINK, 1]], { tipo: "carregando" })).toEqual({ taxa: { valor: null } });
+  });
+
+  describe("(f) a nota diz o que ficou de fora (texto do AC4)", () => {
+    // Mutações M7 (sem a parte da "Sem link") e M8 (sem a parte do outro site).
+    it("as duas partes", () => {
+      expect(total([[LP_A, 64], [LP_B, 44], [CHAVE_SEM_LINK, 4], [LP_FORA, 2]], MISTO).nota).toBe(
+        'Conta 108 de 114 ingressos únicos. Fora da conta: 4 da linha "Sem link resolvido" (não há página para medir) e 2 de LPs em outro site (o Plausible do projeto mede só lps.danilogato.com.br).',
+      );
+    });
+
+    it("só a 'Sem link' (a LP em outro site com 0 não aparece)", () => {
+      expect(total([[LP_A, 4], [LP_B, 2], [CHAVE_SEM_LINK, 1], [LP_FORA, 0]], MISTO).nota).toBe(
+        'Conta 6 de 7 ingressos únicos. Fora da conta: 1 da linha "Sem link resolvido" (não há página para medir).',
+      );
+    });
+
+    it("só outro site, na Gratuita: 'leads' (a 'Sem link' com 0 não aparece)", () => {
+      expect(total([[LP_A, 1000], [LP_B, 234], [CHAVE_SEM_LINK, 0], [LP_FORA, 5]], MISTO, { unidade: "leads" }).nota).toBe(
+        "Conta 1.234 de 1.239 leads. Fora da conta: 5 de LPs em outro site (o Plausible do projeto mede só lps.danilogato.com.br).",
+      );
+    });
+
+    // Mutação M9: a nota aparecer sem nada de fora.
+    it("nada de fora, ou linha de fora com resultado 0: sem nota", () => {
+      expect(total([[LP_A, 4], [LP_B, 2]], MISTO)).toEqual({ taxa: { valor: 5 } });
+      expect(total([[LP_A, 4], [LP_B, 2], [CHAVE_SEM_LINK, 0], [LP_FORA, 0]], MISTO)).toEqual({ taxa: { valor: 5 } });
+    });
   });
 });
 

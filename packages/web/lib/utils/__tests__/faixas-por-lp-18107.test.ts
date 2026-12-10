@@ -246,7 +246,12 @@ describe("Story 18.107 — o fio", () => {
   it("só a seção do lançamento passa as faixas à tabela", () => {
     const painel = ler("components/funnels/launch-dashboard.tsx");
     expect(painel).toMatch(/const \{ lps, isLoading, correcoes, faixasPorLp, vendasPorLp \} = useLpPerformanceData\(/);
-    expect(painel).toMatch(/faixasPorLp=\{faixasPorLp\}/);
+    // Story 18.111 (AC5): pela regra da Dados diários, com o tipo DA SEÇÃO. Mutações:
+    // voltar `faixasPorLp={faixasPorLp}`, ou usar o convertido (`isPaid ? "paid" : "free"`),
+    // traz as colunas de volta na etapa de evento.
+    expect(painel).toContain("faixasPorLp={deveMostrarColunasDeFaixa(stageType, true) ? faixasPorLp : undefined}");
+    expect(painel.match(/faixasPorLp=\{/g)).toHaveLength(1);
+    expect(painel).toMatch(/<LpPerformanceSection\s[^>]*\sstageType=\{stageType\}\s*\/>/);
     expect(ler("components/funnels/meta-ads-teste-section.tsx")).not.toMatch(/faixasPorLp/);
   });
 
