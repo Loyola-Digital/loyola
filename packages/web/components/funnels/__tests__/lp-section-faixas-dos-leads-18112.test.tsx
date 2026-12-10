@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LpPerformanceSection } from "@/components/funnels/launch-dashboard";
 import { RefreshDataButton } from "@/components/funnels/refresh-data-button";
-import type { AnuncioDaLp } from "@/lib/utils/lps-do-lancamento";
+import { LpPerformanceTable } from "@/lib/components/funnels/lp-performance-table";
+import type { AnuncioDaLp, LpRow } from "@/lib/utils/lps-do-lancamento";
 import {
   montarRotaDeFaixas,
   type BancoFalso,
@@ -35,6 +36,7 @@ vi.mock("../../../../api/src/services/google-sheets", () => ({
 const P = "11111111-1111-4111-8111-111111111111";
 const F = "22222222-2222-4222-8222-222222222222";
 const S = "33333333-3333-4333-8333-333333333333";
+const OUTRA_ETAPA = "55555555-5555-4555-8555-555555555555";
 const SURVEY = "44444444-4444-4444-8444-444444444444";
 const LP_A = "lps.exemplo.test/captura-a";
 const LP_B = "lps.exemplo.test/captura-b";
@@ -104,6 +106,9 @@ let semLpPorAnuncio = false;
 let pedidos: string[] = [];
 let faixas: (caminho: string) => Promise<unknown>;
 let lerAba: (id: string) => Promise<unknown>;
+/** Seguram a resposta de `/api/me` e a dos criativos, quando o teste quer a ordem. */
+let antesDoPapel: Promise<void>;
+let antesDosCriativos: Promise<void>;
 let app: Awaited<ReturnType<typeof montarRotaDeFaixas>>;
 
 const erro = (status: number, mensagem: string) => Object.assign(new Error(mensagem), { status });
@@ -127,10 +132,14 @@ async function responder(caminho: string): Promise<unknown> {
     pedidos.push(`faixas:${u.searchParams.get("days")}:${u.searchParams.get("ate")}`);
     return faixas(caminho);
   }
-  if (u.pathname === "/api/me") return { id: "u1", role: papel };
+  if (u.pathname === "/api/me") {
+    await antesDoPapel;
+    return { id: "u1", role: papel };
+  }
   if (u.pathname.endsWith("/surveys")) return { surveys: [] };
   if (u.pathname.endsWith("/spreadsheets")) return { spreadsheets: banco.funnel_spreadsheets };
   if (u.pathname.endsWith("/creative-performance")) {
+    await antesDosCriativos;
     const lpBreakdown = [{ lpName: "LPA", temperature: "hot", spend: 10, clicks: 1, impressions: 10, landingPageViews: 1 }];
     return {
       creatives: CRIATIVOS,
@@ -139,7 +148,7 @@ async function responder(caminho: string): Promise<unknown> {
       faixasPorLp: { colunas: ["ab", "c", "d"], estado: "nao_se_aplica", respostas: 0, casadas: 0, semLinha: 0 },
     };
   }
-  if (u.pathname.endsWith(`/stages/${S}`)) return { id: S, lpLinks: {}, lpCampaignUrls: correcoes };
+  if (/\/stages\/[^/]+$/.test(u.pathname)) return { id: S, lpLinks: {}, lpCampaignUrls: correcoes };
   if (u.pathname.endsWith("/resolve")) return { names: {} };
   if (u.pathname.endsWith("/invalidate-cache")) return {};
   throw erro(404, "Not Found");
@@ -165,6 +174,7 @@ beforeEach(() => {
   pedidos = [];
   lidasPelaApi.length = 0;
   faixas = pelaRotaReal;
+  antesDoPapel = antesDosCriativos = Promise.resolve();
   lerAba = async (id) => {
     if (papel === "guest") throw erro(403, "Acesso negado");
     const aba = abas.get(id);
@@ -481,6 +491,47 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     const espera = new Promise<void>((r) => (abrir = r));
     return { abrir, espera };
   };
+  const umPouco = () => new Promise((r) => setTimeout(r, 50));
+
+  // AC9. Mutação: `enabled` sem esperar o papel. Sem planilha vinculada, a leitura dos
+  // leads já está ok, e só o papel segura o pedido do convidado.
+  it("enquanto não se sabe se é convidado, nenhum pedido", async () => {
+    papel = "guest";
+    banco.funnel_spreadsheets = [];
+    const p = portao();
+    antesDoPapel = p.espera;
+    render(tela());
+    await waitFor(() => expect(linhaDe(LP_A)).toBeTruthy(), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidosDeFaixas()).toEqual([]);
+    expect(titulos(linhaDe(LP_A))).toEqual([null, null, null]);
+    p.abrir();
+    await comMotivo(MOTIVO_PLANILHA);
+    expect(pedidosDeFaixas()).toEqual([]);
+  });
+
+  // Os criativos vêm da Meta e demoram mais que as faixas. Mutação: o estado do
+  // cabeçalho sem `lpPorAnuncio` nas dependências → todo mundo "fora da tabela".
+  it("faixas antes dos anúncios: o cabeçalho conta as pessoas fora da tabela que chegou depois", async () => {
+    const p = portao();
+    antesDosCriativos = p.espera;
+    render(tela());
+    await waitFor(() => expect(pedidosDeFaixas()).toHaveLength(1), { timeout: 10_000 });
+    await umPouco();
+    p.abrir();
+    await pronta();
+    expect(tituloDoCabecalho("Faixa C")).toMatch(/(^|\D)1 pessoa com faixa tem o primeiro cadastro num anúncio/);
+  });
+
+  // Mutação: a etapa fora da queryKey → a outra etapa mostra as faixas desta.
+  it("outra etapa com as mesmas planilhas: pedido próprio", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    faixas = async () => { throw erro(500, "desta etapa"); };
+    rerender(tela({ stageId: OUTRA_ETAPA }));
+    await comMotivo(/desta etapa/);
+    expect(pedidosDeFaixas()).toHaveLength(2);
+  });
 
   // Mutação: `enabled` sem esperar as abas.
   it("as faixas só são pedidas depois de todas as abas", async () => {
@@ -489,7 +540,7 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     lerAba = async (id) => { if (id === "leads2") await p.espera; return normal(id); };
     render(tela());
     await waitFor(() => expect(pedidos).toContain("fim:leads1"), { timeout: 10_000 });
-    await new Promise((r) => setTimeout(r, 50));
+    await umPouco();
     expect(pedidosDeFaixas()).toEqual([]);
     p.abrir();
     await pronta();
@@ -507,10 +558,11 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     const p = portao();
     const normal = lerAba;
     lerAba = async (id) => { if (id === "leads2") await p.espera; return normal(id); };
-    vi.setSystemTime(new Date("2026-11-30T12:05:00-03:00"));
+    // Dentro dos 30 s de `staleTime`: só a versão das abas na chave pede de novo.
+    vi.setSystemTime(new Date("2026-11-30T12:00:10-03:00"));
     fireEvent.click(screen.getByRole("button", { name: /Atualizar/ }));
     await waitFor(() => expect(pedidos).toContain("fim:leads1"), { timeout: 10_000 });
-    await new Promise((r) => setTimeout(r, 50));
+    await umPouco();
     expect(pedidosDeFaixas()).toEqual([]);
     p.abrir();
     await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["4", "1", "0", "1"]), { timeout: 10_000 });
@@ -545,5 +597,33 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     // Entra o lead de 01/12 (p12, D). O de 01/11 saiu da janela, então o primeiro cadastro de p9 é o da LP B.
     expect(valores(linhaDe(LP_B))).toEqual(["4", "2", "0", "1"]);
     expect(tituloDoCabecalho("Faixa C")).not.toMatch(/primeiro cadastro num anúncio que não está/);
+  });
+});
+
+describe("Story 18.112 — a tabela recalcula quando só o estado muda", () => {
+  // Mutações: tirar o estado (ou o Total das faixas) das dependências dos `useMemo`.
+  it("com as MESMAS linhas: carregando → número → motivo, na linha e no Total", () => {
+    const linhas = [
+      {
+        lpName: LP_A, lpKey: LP_A, url: `https://${LP_A}`, investimento: 1, cliques: 1, impressoes: 1, conversoes: 1, lpViews: 1,
+        leads: 4, leadsFonte: "planilha", faixasDosLeads: { ab: 2, c: 1, d: 0 },
+      } satisfies LpRow,
+    ];
+    type Estado = Parameters<typeof LpPerformanceTable>[0]["faixasDosLeads"];
+    const tabela = (estado: Estado, stageType: "free" | "paid" = "free") => (
+      <LpPerformanceTable rows={linhas} stageType={stageType} faixasDosLeads={estado} />
+    );
+    const { rerender } = render(tabela({ tipo: "carregando" }));
+    expect([valores(linhaDe(LP_A)), valores(total())]).toEqual([["4", "—", "—", "—"], ["4", "—", "—", "—"]]);
+    rerender(tabela({ tipo: "ok", semLinha: 0, foraDaTabela: 0 }));
+    expect([valores(linhaDe(LP_A)), valores(total())]).toEqual([["4", "2", "1", "0"], ["4", "2", "1", "0"]]);
+    expect(titulos(total())[0]).toBe("2 de 4 leads do Total (50%)");
+    rerender(tabela({ tipo: "sem", motivo: "motivo" }));
+    expect([valores(linhaDe(LP_A)), valores(total())]).toEqual([["4", "—", "—", "—"], ["4", "—", "—", "—"]]);
+    // Sem a prop (Meta Ads TESTE) ou na Paga, as colunas não existem.
+    rerender(tabela(undefined));
+    expect(cabecalhos().filter((c) => c.startsWith("Faixa"))).toEqual([]);
+    rerender(tabela({ tipo: "ok", semLinha: 0, foraDaTabela: 0 }, "paid"));
+    expect(cabecalhos().filter((c) => c.startsWith("Faixa"))).toEqual([]);
   });
 });
