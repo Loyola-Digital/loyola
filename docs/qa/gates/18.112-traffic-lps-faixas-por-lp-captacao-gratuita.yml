@@ -1,0 +1,136 @@
+schema: 1
+story: '18.112'
+story_title: 'Faixa A+B, Faixa C e Faixa D por LP na Captação Gratuita (tabela "Desempenho de Testes de LPs")'
+gate: CONCERNS
+status_reason: >-
+  Nenhum dado pessoal saiu da rota, o "Leads" é igual ao de antes e A+B + C + D nunca passou do "Leads". Fica um item medium:
+  ao trocar o período com a tela aberta há mais de 30 s, a faixa pode ser mais nova que o "Leads", sem aviso. Não bloqueia o push.
+reviewer: 'Quinn'
+updated: '2026-12-10T02:13:00Z'
+pr: null
+branch: 'feat/18.112-faixas-por-lp-gratuita (sobre 6ed414b0, da 18.111; origin/main em 67d20513, conferido com fetch)'
+commits: ['c4123fca', '7e2cbaca', '5a54d218', '6721eca5', '2024aeac']
+coderabbit_status: 'SKIPPED (CLI não instalada nesta máquina macOS)'
+
+checks:
+  code_review: >-
+    PASS. Uma regra só para o lead da linha, no shared, chamada pelos dois lados. O e-mail e o telefone ficam fora da tabela
+    que a regra lê. Os motivos do "—" são decididos numa função pura.
+  unit_tests: >-
+    CONCERNS. Web 3040/3040; API 5843 passam e 10 falham, as já conhecidas. 23 dos 36 mutantes do QA caem; os 13 vivos são
+    ramos sem teste, e o QA conferiu o código neles (TEST-001, low).
+  acceptance_criteria: >-
+    PASS com ressalva. AC1 a AC9 atendidos quando as duas leituras são do mesmo momento (REL-001). AC10 com as lacunas do
+    TEST-001. A T7 fica para depois do deploy (OPS-001).
+  no_regressions: >-
+    PASS. "Leads", Dados diários e linhas da tabela iguais aos da base. Uma mudança declarada: com a tela aberta à meia-noite,
+    o "Leads" acompanha o dia novo. A decisão de arquitetura pediu (item 4). O outro consumidor da contagem,
+    `useStageCreativePerformance`, também passa a acompanhar.
+  performance: >-
+    PASS. Um pedido a mais por abertura, depois das abas, que não segura a tabela. Ao voltar para a janela depois de 30 s, as
+    abas são relidas e sai outro pedido; com a pesquisa no Tally, é uma leitura completa por vez.
+  security: >-
+    PASS. A resposta só tem contagens e ids de anúncio. Convidado recebe 403 antes de qualquer consulta. A etapa é buscada com
+    funil e projeto juntos. Os outros papéis leem qualquer projeto, como nas rotas vizinhas.
+  documentation: 'PASS. Desvios, mutantes, File List e histórico do contrato registrados.'
+  api_contract: 'PASS. `API_CONTRACT_VERSION` 71 → 72, com a linha de histórico. `origin/main` em 71.'
+
+verified_by_qa:
+  ran:
+    - >-
+      Privacidade: 200 pedidos à rota real (banco e planilha falsos), com 25 formatos de telefone, e-mail, nome e documento na
+      coluna do anúncio, em `leads` e `sales`, com a coluna ausente, sumida ou mapeada no próprio telefone. Nenhum saiu na
+      resposta nem no log. Os erros só trazem o estado ou "Parâmetros inválidos".
+    - >-
+      Convidado: 403 na rota com qualquer parâmetro. Na tela, "—" com o motivo da planilha e nenhum pedido.
+    - >-
+      "Leads" antigo (arquivos de 6ed414b0) contra o novo: 24.000 conjuntos de planilhas e 96.000 contagens, iguais até na ordem
+      das chaves. De 1 a 3 planilhas, cabeçalho repetido, vazio ou ausente, reserva 5/7, linha curta, 18 formatos de data.
+    - 'Dados diários: `contarFaixasPorDia` antiga contra a nova em 24.000 casos, iguais.'
+    - >-
+      Invariante: 12.000 cenários e 108.000 recortes (Hot/Cold × Vídeo/Estático), com correção manual, "Sem link resolvido" e
+      linha pixel. Nunca acima do "Leads", na linha e no Total. Sem as faixas, as linhas são iguais às da base.
+    - 'Primeiro cadastro por dia, por e-mail ou telefone: 16.000 cenários contra um oráculo escrito do zero, iguais.'
+    - 'Quatro mutantes de controle derrubaram esses testes temporários, que foram apagados.'
+    - >-
+      Seção real com a rota real: no Atualizar sai um pedido só, depois das abas, também com a `sales`; a resposta velha que
+      chega depois não troca o número; parada, a tela não pede de novo; falha de aba vira "—" e volta no Atualizar.
+    - 'Typecheck e lint de shared, api e web sem erro (1 aviso antigo na API). Build de shared, api e web: exit 0, 43/43 páginas.'
+    - >-
+      Limite padrão de 5 s: os testes novos passam (28 na API, 49 na web), o mais lento em 3,0 s na suíte inteira. Só falham
+      com 30 processos extras em 8 núcleos. Na web, 2 testes antigos do Lyrio e do RevenueCat estouram os 5 s nesta máquina.
+  read_only:
+    - >-
+      CI: `pnpm install` instala todos os pacotes e o shared é compilado antes, então o teste da web que importa a rota da API
+      resolve. Aqui ele rodou sem `.env`. O `next build` não inclui testes.
+    - 'Id com zero à esquerda: a T0 do @dev achou 0 anúncios fora do formato. O QA não repetiu a medição.'
+    - 'Contatos das fixtures e da story: só domínios `.test` e telefones 90000-xxxx.'
+    - 'Leitura do Google sem tempo limite em `readSheetData`: já era assim. A célula fica em "—" sem motivo enquanto espera.'
+  not_verified:
+    - 'Produção: o acesso ao banco foi negado na sessão do QA. T0 não repetida.'
+    - 'Tela em navegador e conferência com a Dados diários (T7).'
+
+mutations_by_qa:
+  note: >-
+    Um por vez, com o arquivo restaurado e `git diff` limpo. Os 13 vivos foram repetidos juntos nas suítes inteiras: nada caiu
+    além das 10 falhas conhecidas. Q31 foi descartado, porque não mudava nada.
+  killed: >-
+    Q1 cold antes de hot; Q2 janela sem o hoje; Q3 data só se todas mapeiam; Q4 id sem máximo; Q5 `sales` no layout comum; Q6
+    `sales` com a data canônica; Q7 exige e-mail e telefone; Q8 só a 1ª planilha; Q11 403 depois da etapa; Q13 casadas =
+    pessoas; Q14 anúncio sem linha vai para "Sem link"; Q15 fora da tabela só hot; Q16 momentos com >=; Q24 espera só se todas
+    releem; Q26 prefixo no Atualizar; Q27 basta uma coluna; Q29 texto do Total; Q30 colunas antes de Leads; Q32 nota do pixel;
+    Q33 sem coluna de origem; Q34 e Q35 conteúdo vazio e macro; Q37 nova tentativa na rota
+  survived:
+    - 'Q9 `sem_identificador` antes de `planilha_vazia`'
+    - 'Q10 a última `sales` no lugar da primeira'
+    - 'Q12 por telefone, o último lead vence'
+    - 'Q17, Q18 e Q19 a listagem de planilhas fora da versão, da espera e da falha'
+    - 'Q20 e Q21 a `sales` não é esperada, ou não entra na versão'
+    - 'Q22, Q23 e Q36 opções da consulta (foco, validade, reconexão)'
+    - 'Q25 faixas ligadas por padrão (pedido à toa na aba TESTE)'
+    - 'Q28 resposta 200 sem o campo `colunas` quebra a tela'
+
+top_issues:
+  - id: 'REL-001'
+    severity: medium
+    finding: >-
+      Trocar o período não relê as abas, mas pede as faixas na hora (`use-faixas-dos-leads-por-lp.ts:52`). Com a tela aberta há
+      mais de 30 s, a API lê a planilha de novo e conta leads que o "Leads" ainda não tem. Reproduzido: 10 minutos depois, com
+      um lead novo, a linha mostrou 6 leads e 6 pessoas nas faixas, uma delas fora dos 6. O motivo 9 só aparece se a soma passar
+      do "Leads". A diferença é do tamanho dos leads que chegaram, e o Atualizar corrige. A story previa esse risco só dentro
+      dos 30 s do cache.
+    suggested_action: >-
+      Na troca de período, reler as abas com mais de 30 s antes de pedir as faixas, com teste. Pode ser um ajuste depois do merge.
+  - id: 'TEST-001'
+    severity: low
+    finding: >-
+      Ramos certos no código e sem teste: primeiro lead por telefone (`faixas-por-dia.ts:135`, Q12); espera, versão e falha da
+      listagem e da `sales` (`useCrossReferenceLeads.ts:332-340`, Q17 a Q21); 200 sem `colunas` (`faixas-por-lp.ts:263`, Q28);
+      ordem dos motivos 5 e 6 (`lead-scoring.ts:2110`, Q9); padrão desligado (`useLpPerformanceData.ts:96`, Q25).
+    suggested_action: 'Casos curtos nos arquivos 18112 que já existem, junto com o REL-001.'
+  - id: 'REL-002'
+    severity: low
+    finding: >-
+      Salvar o Lead Scoring não invalida as faixas (`use-lead-scoring.ts:70`). Quem conecta a pesquisa e volta em menos de 30 s
+      ainda vê "Conecte a pesquisa…" até o Atualizar. A Dados diários também não é invalidada.
+    suggested_action: 'Invalidar `lead-scoring-faixas-por-lp` e `lead-scoring-faixas-por-dia` ao salvar.'
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      Quem se cadastrou e respondeu com dois e-mails e o mesmo telefone conta duas vezes, uma em cada cadastro. O cabeçalho diz
+      "cada pessoa conta uma vez". É o casamento da Dados diários, que o AC2 manda usar, e a soma não passa do "Leads".
+    suggested_action: '@po decide se aceita. Mudar exigiria mexer também na Dados diários.'
+  - id: 'SEC-001'
+    severity: low
+    finding: >-
+      Um número de 16 a 20 dígitos sem zero na frente, na posição 5 de uma planilha sem coluna de anúncio, sai como `adId`
+      (`leads-da-linha-de-lp.ts:244`). Telefone válido tem até 15; só passaria um com ramal colado. Quem recebe já lê a planilha.
+    suggested_action: 'Aceitar. Para fechar, devolver só ids que existam nos anúncios da Meta.'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'A T7 depende do deploy da API e da web. Até a API subir, a web mostra "API atrás" nas três colunas.'
+    suggested_action: 'Depois do deploy, conferir a tela e a Dados diários. O @devops confere se 72 ainda é o próximo contrato livre.'
+
+recommendation: 'Pronto para o @devops, depois da 18.111 (PR #1121). Nenhum item bloqueia o push; o REL-001 pede um ajuste em seguida.'
+
+waiver: { active: false }
