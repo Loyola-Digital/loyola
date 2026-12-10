@@ -211,7 +211,8 @@ beforeEach(() => {
     funnel_spreadsheets: [planilha("leads1", "leads", MAPA_1, "2026-11-01"), planilha("leads2", "leads", MAPA_2, "2026-11-02")],
   });
   apiClient.mockImplementation(responder);
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // A validade padrão de `lib/providers.tsx`: a listagem de planilhas vale 5 minutos, e as abas, 30 s.
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } } });
 });
 afterEach(() => {
   cleanup();
@@ -738,12 +739,57 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
     await umPouco();
     expect(pedidos).toEqual(["aba:leads1", "fim:leads1", "faixas:19:2026-11-30"]);
 
+    // No Atualizar a listagem chega antes: só a espera pela `sales` segura o pedido.
     abas.set("leads1", { headers: CAB_1, rows: LEADS_1 });
     pedidos = [];
+    const p = portao();
+    const normal = lerAba;
+    lerAba = async (id) => { await p.espera; return normal(id); };
     vi.setSystemTime(new Date("2026-11-30T12:10:10-03:00"));
     fireEvent.click(screen.getByRole("button", { name: /Atualizar/ }));
+    await waitFor(() => expect(pedidos).toEqual(["aba:leads1"]), { timeout: 10_000 });
+    await umPouco();
+    expect(pedidos).toEqual(["aba:leads1"]);
+    p.abrir();
     await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["2", "1", "1", "0"]), { timeout: 10_000 });
     expect(pedidos).toEqual(["aba:leads1", "fim:leads1", "faixas:19:2026-11-30"]);
+
+    // De volta ao foco 2 minutos depois, a listagem ainda vale: só a versão da `sales` muda.
+    chegaUmLead();
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:12:10-03:00"));
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["3", "1", "1", "1"]), { timeout: 10_000 });
+    expect(pedidos).toEqual(["aba:leads1", "fim:leads1", "faixas:19:2026-11-30"]);
+  });
+
+  // Mutação: reler só as abas. A API lê a lista de planilhas a cada pedido.
+  it("outra pessoa vinculou uma planilha: a troca de período relê a listagem, e as duas colunas a contam", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    abas.set("leads3", { headers: CAB_1, rows: [l1("29/11/2026", "p12@exemplo.test", "", B1, "hot")] });
+    abas.set("pesq", { headers: abas.get("pesq")!.headers, rows: [...RESPOSTAS, ["p12@exemplo.test", "", "D"]] });
+    banco.funnel_spreadsheets = [...banco.funnel_spreadsheets!, planilha("leads3", "leads", MAPA_1, "2026-11-03")];
+    pedidos = [];
+    vi.setSystemTime(new Date("2026-11-30T12:02:00-03:00"));
+    rerender(tela({ days: 19 }));
+    const { vistos, parar } = observar(LP_B);
+    await waitFor(() => expect(valores(linhaDe(LP_B))).toEqual(["3", "1", "1", "1"]), { timeout: 10_000 });
+    await umPouco();
+    parar();
+    expect([...vistos]).toEqual(["3/1/1/1"]);
+    expect(pedidosDeFaixas()).toHaveLength(1);
+  });
+
+  // Mutação: guardar pelo prazo padrão (5 min) → o erro antigo fica na tela, sem pedido novo.
+  it("um período fora da tela só fica guardado por 30 s", async () => {
+    const { rerender } = render(tela());
+    await pronta();
+    rerender(tela({ days: 19 }));
+    await waitFor(() => expect(pedidosDeFaixas()).toHaveLength(2), { timeout: 10_000 });
+    await pronta();
+    const guardadas = client.getQueryCache().findAll({ queryKey: ["lead-scoring-faixas-por-lp"], predicate: (q) => !!q.state.data });
+    expect(guardadas.map((q) => q.gcTime)).toEqual([30_000, 30_000]);
   });
 
   // QA Q17. Mutação: a listagem fora da versão.
@@ -847,7 +893,12 @@ describe("Story 18.112 — a ordem das leituras, a janela e o Atualizar", () => 
 
   // Mutações: `hoje` fora das dependências da contagem (o Leads fica em ontem);
   // o `ate` do pedido por outro relógio; o `ate` fora da queryKey.
-  it("virada do dia com a tela aberta: os leads e as faixas com o mesmo hoje", async () => {
+  // Com as abas lidas há menos de 30 s nada é relido, e só o `hoje` refaz a contagem.
+  it.each([
+    ["aberta desde o meio-dia", "2026-11-30T12:00:00-03:00"],
+    ["aberta 15 s antes", "2026-11-30T23:59:50-03:00"],
+  ])("virada do dia com a tela %s: os leads e as faixas com o mesmo hoje", async (_caso, abertura) => {
+    vi.setSystemTime(new Date(abertura));
     abas.set("leads1", { headers: CAB_1, rows: [...LEADS_1, l1("01/12/2026", "p12@exemplo.test", "", B1, "hot")] });
     abas.set("pesq", { headers: abas.get("pesq")!.headers, rows: [...RESPOSTAS, ["p12@exemplo.test", "", "D"]] });
     const { rerender } = render(tela());
