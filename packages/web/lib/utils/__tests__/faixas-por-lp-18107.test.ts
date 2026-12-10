@@ -251,7 +251,10 @@ describe("Story 18.107 — o fio", () => {
     // traz as colunas de volta na etapa de evento.
     expect(painel).toContain("faixasPorLp={deveMostrarColunasDeFaixa(stageType, true) ? faixasPorLp : undefined}");
     expect(painel.match(/faixasPorLp=\{/g)).toHaveLength(1);
-    expect(painel).toMatch(/<LpPerformanceSection\s[^>]*\sstageType=\{stageType\}\s*\/>/);
+    // As duas chamadas da seção (Paga/evento e Gratuita) passam o tipo da etapa.
+    const chamadas = painel.match(/<LpPerformanceSection\s[^>]*\/>/g) ?? [];
+    expect(chamadas).toHaveLength(2);
+    for (const c of chamadas) expect(c).toMatch(/\sstageType=\{stageType\}\s/);
     expect(ler("components/funnels/meta-ads-teste-section.tsx")).not.toMatch(/faixasPorLp/);
   });
 

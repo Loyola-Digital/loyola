@@ -280,7 +280,7 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
     expect(totalDe(container)).toEqual(["—", MOTIVO_SEM_VENDAS_POR_LP.sem_planilha]);
   });
 
-  // Mutação F6/F7: o cabeçalho sem a frase nova, na Paga ou na Gratuita.
+  // Mutação F7/F8: o cabeçalho sem a frase nova, na Paga ou na Gratuita.
   it.each(["paid", "free"] as const)("o cabeçalho diz o que o Total conta (%s)", (stageType) => {
     const { container } = render(tabela({ stageType }));
     const th = [...container.querySelectorAll("thead th")].find((t) => t.textContent?.includes("Tx Conv. Consolidada"))!;
@@ -290,8 +290,11 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
   });
 
   // Só UMA prop muda em cada `rerender`; as outras são os mesmos objetos, então
-  // só a dependência dela refaz o memo. (`visitasDasLps` já está coberta acima.)
-  describe("as dependências do memo do Total", () => {
+  // só a dependência dela refaz os memos: o da Consolidada do Total, o das linhas
+  // e o das somas do Total. (`visitasDasLps` já está coberta acima.)
+  describe("as dependências dos memos", () => {
+    const linhasDe = (container: HTMLElement) => celulasDaConsolidada(container).corpo.map((td) => td.textContent);
+
     // Mutação D1: sem `rows`.
     it("as linhas mudam → outro número e outra nota", () => {
       const { container, rerender } = render(tabela());
@@ -300,6 +303,8 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
         "10.00%",
         'Conta 12 de 15 ingressos únicos. Fora da conta: 3 da linha "Sem link resolvido" (não há página para medir).',
       ]);
+      expect(linhasDe(container)).toEqual(["10.00%", "4.00%", "—"]);
+      expect(celulaDoTotal(container, "Ing. Únicos").textContent).toBe("15");
     });
 
     // Mutação D2: sem `isPaid`.
@@ -307,6 +312,8 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
       const { container, rerender } = render(tabela());
       rerender(tabela({ stageType: "free" }));
       expect(totalDe(container)).toEqual(["41.67%", NOTA_GRATUITA]);
+      expect(linhasDe(container)).toEqual(["30.00%", "40.00%", "—"]);
+      expect(celulaDoTotal(container, "CPL").textContent).toMatch(/5,66/); // 300 ÷ 53
     });
 
     // Mutação D3: sem `motivoSemVendas`.
@@ -315,6 +322,8 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
       expect(totalDe(container)[0]).toBe("—");
       rerender(tabela());
       expect(totalDe(container)).toEqual(["5.00%", NOTA_PAGA]);
+      expect(linhasDe(container)).toEqual(["4.00%", "4.00%", "—"]);
+      expect(celulaDoTotal(container, "Ing. Únicos").textContent).toBe("7");
     });
 
     // Mutação D4: sem `filtrosDaConsolidada`.
@@ -325,6 +334,7 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
         "—",
         "As visitas da LP não se separam por Hot/Cold. Volte para Todos para ver a Consolidada.",
       ]);
+      expect(linhasDe(container)).toEqual(["—", "—", "—"]);
     });
   });
 });
