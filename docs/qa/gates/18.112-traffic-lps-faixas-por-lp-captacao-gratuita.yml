@@ -1,15 +1,15 @@
 schema: 1
 story: '18.112'
 story_title: 'Faixa A+B, Faixa C e Faixa D por LP na Captação Gratuita (tabela "Desempenho de Testes de LPs")'
-gate: CONCERNS
+gate: PASS
 status_reason: >-
-  Nenhum dado pessoal saiu da rota, o "Leads" é igual ao de antes e A+B + C + D nunca passou do "Leads". Fica um item medium:
-  ao trocar o período com a tela aberta há mais de 30 s, a faixa pode ser mais nova que o "Leads", sem aviso. Não bloqueia o push.
+  Re-review do QA fix (f5c67f14..d19946dd). REL-001, REL-002 e TEST-001 fechados e conferidos pelo QA. REQ-001 resolvido pelo
+  gestor e SEC-001 aceito. Sobram dois itens low, REL-003 e OPS-001, que não bloqueiam o push.
 reviewer: 'Quinn'
-updated: '2026-12-10T02:13:00Z'
+updated: '2026-12-10T02:59:35Z'
 pr: null
 branch: 'feat/18.112-faixas-por-lp-gratuita (sobre 6ed414b0, da 18.111; origin/main em 67d20513, conferido com fetch)'
-commits: ['c4123fca', '7e2cbaca', '5a54d218', '6721eca5', '2024aeac']
+commits: ['c4123fca', '7e2cbaca', '5a54d218', '6721eca5', '2024aeac', 'aab9f681', '500c05bf', '018f436e', '5b26c724', 'd19946dd']
 coderabbit_status: 'SKIPPED (CLI não instalada nesta máquina macOS)'
 
 checks:
@@ -17,24 +17,23 @@ checks:
     PASS. Uma regra só para o lead da linha, no shared, chamada pelos dois lados. O e-mail e o telefone ficam fora da tabela
     que a regra lê. Os motivos do "—" são decididos numa função pura.
   unit_tests: >-
-    CONCERNS. Web 3040/3040; API 5843 passam e 10 falham, as já conhecidas. 23 dos 36 mutantes do QA caem; os 13 vivos são
-    ramos sem teste, e o QA conferiu o código neles (TEST-001, low).
-  acceptance_criteria: >-
-    PASS com ressalva. AC1 a AC9 atendidos quando as duas leituras são do mesmo momento (REL-001). AC10 com as lacunas do
-    TEST-001. A T7 fica para depois do deploy (OPS-001).
+    PASS. Re-review: web 3060/3060 com o limite padrão; 119/119 nos testes afetados da API. A suíte inteira da API não foi
+    repetida: o fix não muda código dela. No gate inicial, 5843 passavam e 10 falhavam, as já conhecidas.
+  acceptance_criteria: 'PASS. AC1 a AC10 atendidos. A T7 fica para depois do deploy (OPS-001).'
   no_regressions: >-
     PASS. "Leads", Dados diários e linhas da tabela iguais aos da base. Uma mudança declarada: com a tela aberta à meia-noite,
     o "Leads" acompanha o dia novo. A decisão de arquitetura pediu (item 4). O outro consumidor da contagem,
     `useStageCreativePerformance`, também passa a acompanhar.
   performance: >-
-    PASS. Um pedido a mais por abertura, depois das abas, que não segura a tabela. Ao voltar para a janela depois de 30 s, as
-    abas são relidas e sai outro pedido; com a pesquisa no Tally, é uma leitura completa por vez.
+    PASS. Um pedido a mais por abertura, depois das abas, que não segura a tabela. Trocar o período com abas de 30 s ou mais
+    relê a listagem e as abas uma vez antes do pedido; com abas mais novas, nada é relido.
   security: >-
     PASS. A resposta só tem contagens e ids de anúncio. Convidado recebe 403 antes de qualquer consulta. A etapa é buscada com
     funil e projeto juntos. Os outros papéis leem qualquer projeto, como nas rotas vizinhas.
   documentation: 'PASS. Desvios, mutantes, File List e histórico do contrato registrados.'
   api_contract: 'PASS. `API_CONTRACT_VERSION` 71 → 72, com a linha de histórico. `origin/main` em 71.'
 
+# Gate inicial (6ed414b0..2024aeac). O re-review está em `re_review`.
 verified_by_qa:
   ran:
     - >-
@@ -90,47 +89,72 @@ mutations_by_qa:
     - 'Q25 faixas ligadas por padrão (pedido à toa na aba TESTE)'
     - 'Q28 resposta 200 sem o campo `colunas` quebra a tela'
 
+re_review:
+  range: 'f5c67f14..d19946dd'
+  ran:
+    - >-
+      REL-001, a mesma reprodução: 10 minutos depois, com um lead novo, saem listagem, abas e um pedido de faixas, nessa ordem. A
+      linha mostra 7 leads e 2/2/2. Antes mostrava 6 leads e 2/2/2.
+    - >-
+      Tentativas de quebrar, na seção real com a rota real: cinco períodos seguidos, troca com o pedido em voo, pedido e aba com
+      mais de 30 s (também na primeira carga), falha na releitura, virada do dia, volta a um período visto, foco e Atualizar
+      durante a releitura, duas tabelas, papel lento, erro 500 e etapa sem planilha. Nenhum laço nem pedido repetido da mesma
+      chave. O "—" sai em todas, menos com a planilha fora do ar: aí fica, com o motivo, até o foco ou o Atualizar.
+    - >-
+      60 sequências aleatórias de período, lead novo, foco e Atualizar, com o cache de 30 s da API simulado: 0 pares de momentos
+      diferentes, 0 "—" presos. Sem o cache simulado, o código novo termina com 1 par diferente e o anterior, com 10.
+    - >-
+      Outras partes da tela: na releitura que dá certo, "Leads" passa de 6 a 7 sem sumir, e a tabela de criativos não pisca. Na
+      que falha, a tabela de criativos vira erro (REL-003).
+    - 'Web inteira com o limite padrão, testes `faixas` e `lead-scoring` da API, typecheck e lint de shared, api e web, build do shared.'
+  read_only:
+    - >-
+      Cota do Google: no máximo uma releitura por 30 s por tela, e a API guarda a aba por 30 s. A `faixas-por-dia` já lia as mesmas
+      planilhas `leads` a cada período. O Atualizar no meio da releitura, ou duas tabelas trocadas juntas, pede as abas duas vezes.
+    - >-
+      Desvio dos 30 s fora da tela: certo. A chave tem a versão das abas, então a resposta guardada é do mesmo momento do "Leads".
+      Guardar menos só custa uma releitura e evita que um erro antigo fique por 5 minutos.
+    - 'Limite de 60 s: só nos dois testes citados, sem mudar casos nem asserções. O limite global é o mesmo.'
+    - 'Suíte inteira da API e build da web e da API: rodados pelo @dev, não repetidos pelo QA.'
+  not_verified:
+    - 'Cota do Google em produção e tela em navegador (T7).'
+  mutations: >-
+    28, um por vez, com `git diff` limpo. Caem 27: 12 dos 13 vivos do gate inicial; Q23 com validade 0; os 4 da 18.111 (Q6, Q13,
+    Q18, Q22); e 10 novos do QA na releitura e no salvar. Vive o Q23 com validade infinita, equivalente: a consulta só liga com
+    abas de menos de 30 s, e a resposta é mais nova que elas.
+
 top_issues:
-  - id: 'REL-001'
-    severity: medium
-    finding: >-
-      Trocar o período não relê as abas, mas pede as faixas na hora (`use-faixas-dos-leads-por-lp.ts:52`). Com a tela aberta há
-      mais de 30 s, a API lê a planilha de novo e conta leads que o "Leads" ainda não tem. Reproduzido: 10 minutos depois, com
-      um lead novo, a linha mostrou 6 leads e 6 pessoas nas faixas, uma delas fora dos 6. O motivo 9 só aparece se a soma passar
-      do "Leads". A diferença é do tamanho dos leads que chegaram, e o Atualizar corrige. A story previa esse risco só dentro
-      dos 30 s do cache.
-    suggested_action: >-
-      Na troca de período, reler as abas com mais de 30 s antes de pedir as faixas, com teste. Pode ser um ajuste depois do merge.
-  - id: 'TEST-001'
+  - id: 'REL-003'
     severity: low
+    status: open
     finding: >-
-      Ramos certos no código e sem teste: primeiro lead por telefone (`faixas-por-dia.ts:135`, Q12); espera, versão e falha da
-      listagem e da `sales` (`useCrossReferenceLeads.ts:332-340`, Q17 a Q21); 200 sem `colunas` (`faixas-por-lp.ts:263`, Q28);
-      ordem dos motivos 5 e 6 (`lead-scoring.ts:2110`, Q9); padrão desligado (`useLpPerformanceData.ts:96`, Q25).
-    suggested_action: 'Casos curtos nos arquivos 18112 que já existem, junto com o REL-001.'
-  - id: 'REL-002'
-    severity: low
-    finding: >-
-      Salvar o Lead Scoring não invalida as faixas (`use-lead-scoring.ts:70`). Quem conecta a pesquisa e volta em menos de 30 s
-      ainda vê "Conecte a pesquisa…" até o Atualizar. A Dados diários também não é invalidada.
-    suggested_action: 'Invalidar `lead-scoring-faixas-por-lp` e `lead-scoring-faixas-por-dia` ao salvar.'
-  - id: 'REQ-001'
-    severity: low
-    finding: >-
-      Quem se cadastrou e respondeu com dois e-mails e o mesmo telefone conta duas vezes, uma em cada cadastro. O cabeçalho diz
-      "cada pessoa conta uma vez". É o casamento da Dados diários, que o AC2 manda usar, e a soma não passa do "Leads".
-    suggested_action: '@po decide se aceita. Mudar exigiria mexer também na Dados diários.'
-  - id: 'SEC-001'
-    severity: low
-    finding: >-
-      Um número de 16 a 20 dígitos sem zero na frente, na posição 5 de uma planilha sem coluna de anúncio, sai como `adId`
-      (`leads-da-linha-de-lp.ts:244`). Telefone válido tem até 15; só passaria um com ramal colado. Quem recebe já lê a planilha.
-    suggested_action: 'Aceitar. Para fechar, devolver só ids que existam nos anúncios da Meta.'
+      Se a releitura da troca de período falha, a tabela "Desempenho de Criativos", na mesma tela, vira "Erro ao carregar dados",
+      mesmo com os dados já na memória (`useCrossReferenceLeads.ts:326`, `stage-creative-performance-table.tsx:552`). Volta no foco
+      da janela ou no Atualizar. Já acontecia no foco; agora também acontece ao trocar o período. Em produção há uma nova
+      tentativa antes do erro.
+    suggested_action: 'Numa próxima story, só mostrar o erro quando não houver dado em memória.'
   - id: 'OPS-001'
     severity: low
+    status: open
     finding: 'A T7 depende do deploy da API e da web. Até a API subir, a web mostra "API atrás" nas três colunas.'
     suggested_action: 'Depois do deploy, conferir a tela e a Dados diários. O @devops confere se 72 ainda é o próximo contrato livre.'
 
-recommendation: 'Pronto para o @devops, depois da 18.111 (PR #1121). Nenhum item bloqueia o push; o REL-001 pede um ajuste em seguida.'
+resolved_issues:
+  - { id: 'REL-001', severity: medium, status: fixed, how: 'aab9f681. Abas com 30 s ou mais são relidas antes do pedido das faixas.' }
+  - { id: 'REL-002', severity: low, status: fixed, how: 'aab9f681. Salvar invalida as faixas por LP e por dia, só da etapa salva.' }
+  - { id: 'TEST-001', severity: low, status: fixed, how: 'aab9f681, 500c05bf e 5b26c724. Inclui os 4 casos da 18.111.' }
+  - id: 'REQ-001'
+    severity: low
+    status: resolved
+    how: >-
+      Decisão do gestor, repassada pelo coordenador: quem se cadastra e responde duas vezes, com e-mails diferentes e o mesmo
+      telefone, continua contando como duas pessoas, igual à Dados diários ("Sim"). Sem mudança de código.
+  - { id: 'SEC-001', severity: low, status: accepted, how: 'Aceito, como o QA sugeriu. Sem mudança de código.' }
+
+history:
+  - { at: '2026-12-10T02:13:00Z', gate: CONCERNS, commit: 'f5c67f14', note: 'Gate inicial de 6ed414b0..2024aeac. REL-001 medium; TEST-001, REL-002, REQ-001, SEC-001 e OPS-001 low.' }
+  - { at: '2026-12-10T02:59:35Z', gate: PASS, note: 'Re-review de f5c67f14..d19946dd. Abertos: REL-003 e OPS-001, low.' }
+
+recommendation: 'Pronto para o @devops, depois da 18.111 (PR #1121). Nenhum item bloqueia o push.'
 
 waiver: { active: false }
