@@ -98,3 +98,38 @@ describe("Story 18.107 — QA fix (TEST-002): as props das faixas na tabela", ()
     expect(tituloDoCabecalho("Faixa A+B").endsWith(motivo)).toBe(true);
   });
 });
+
+// Story 18.111 (AC5): a seção manda `undefined` na etapa de evento (o fio está em
+// `lib/utils/__tests__/faixas-por-lp-18107.test.ts`); aqui, o que a tabela faz com isso.
+describe("Story 18.111 — etapa de evento sem as colunas de faixa", () => {
+  const ROTULOS = ["Faixa A+B", "Faixa C", "Faixa D"];
+  const cabecalhos = (raiz: Element) => [...raiz.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+  const colunas = (raiz: Element, parte: string) => raiz.querySelector(`${parte} tr`)!.querySelectorAll("td").length;
+
+  // Mutação: `mostrarFaixas = isPaid` (a tabela ignorar o campo ausente).
+  it("sem o campo: nenhuma das três, e o corpo e o Total com as mesmas colunas do cabeçalho", () => {
+    const { container } = render(
+      <LpPerformanceTable rows={LINHAS} stageType="paid" vendasPorLp={VENDAS_OK} faixasPorLp={undefined} />,
+    );
+    const ths = cabecalhos(container);
+    expect(ths.filter((t) => t?.startsWith("Faixa"))).toEqual([]);
+    expect(ths).toContain("Ing. Únicos");
+    expect([colunas(container, "tbody"), colunas(container, "tfoot")]).toEqual([ths.length, ths.length]);
+  });
+
+  // Mutações: as colunas sumirem da Paga; os memos sem `mostrarFaixas` (a célula fica em "—").
+  it("com o campo (Paga): as três, com os números, também quando ele chega depois", () => {
+    const tabela = (faixas: FaixasPorLpDaEtapa | undefined) => (
+      <LpPerformanceTable rows={LINHAS} stageType="paid" vendasPorLp={VENDAS_OK} faixasPorLp={faixas} />
+    );
+    const { container, rerender } = render(tabela(undefined));
+    rerender(tabela(FAIXAS_OK));
+    const ths = cabecalhos(container);
+    expect(ths.filter((t) => t?.startsWith("Faixa"))).toEqual(ROTULOS);
+    const i = ths.indexOf("Faixa A+B");
+    const valores = (parte: string) =>
+      [...container.querySelectorAll(`${parte} tr`)].map((tr) => tr.querySelectorAll("td")[i]!.textContent);
+    expect(valores("tbody")).toEqual(["1", "1"]);
+    expect(valores("tfoot")).toEqual(["2"]);
+  });
+});
