@@ -105,11 +105,26 @@ export function colunaDaFaixa(faixa: string | null): ColunaDaFaixa | null {
   return null;
 }
 
-export function contarFaixasPorDia(
+/** O casamento das respostas com os leads, sem olhar dia nem anúncio. */
+export interface FaixaPorLead {
+  /** Posição do lead na lista → a coluna da faixa (`null` = faixa fora de A–D). */
+  faixaDoLead: Map<number, ColunaDaFaixa | null>;
+  /** Respostas com e-mail ou telefone. */
+  respostas: number;
+  /** As que não casaram com nenhum lead. */
+  semLead: number;
+}
+
+/**
+ * Quem respondeu o quê: e-mail e, sem casamento, os 8 últimos dígitos do
+ * telefone. O primeiro lead da lista com aquele contato vence, e a primeira
+ * resposta que casa com ele também. Saiu de `contarFaixasPorDia` na Story 18.112
+ * para as faixas por LP da Gratuita casarem com a MESMA regra.
+ */
+export function faixaPorLead(
   respostas: readonly RespostaComFaixa[],
-  leads: readonly LeadDaEtapa[],
-  janela: { desde: string; ate: string },
-): ContagemDeFaixasPorDia {
+  leads: readonly Pick<LeadDaEtapa, "email" | "telefone">[],
+): FaixaPorLead {
   // Índices dos leads: o primeiro registro vence, como na web.
   const leadPorEmail = new Map<string, number>();
   const leadPorTelefone = new Map<string, number>();
@@ -140,6 +155,16 @@ export function contarFaixasPorDia(
     // A primeira resposta da pessoa vence (AC4).
     if (!faixaDoLead.has(lead)) faixaDoLead.set(lead, colunaDaFaixa(resposta.faixa));
   }
+
+  return { faixaDoLead, respostas: comIdentificador, semLead };
+}
+
+export function contarFaixasPorDia(
+  respostas: readonly RespostaComFaixa[],
+  leads: readonly LeadDaEtapa[],
+  janela: { desde: string; ate: string },
+): ContagemDeFaixasPorDia {
+  const { faixaDoLead, respostas: comIdentificador, semLead } = faixaPorLead(respostas, leads);
 
   const porDia = new Map<string, FaixasDoDia>();
   for (const [lead, coluna] of faixaDoLead) {

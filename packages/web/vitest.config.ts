@@ -72,6 +72,8 @@ export default defineConfig({
       "components/funnels/__tests__/lp-performance-table-faixas-18107.test.tsx",
       // Story 18.110 (AC10) — a Consolidada por LP na tabela, renderizada (o fio até a célula).
       "components/funnels/__tests__/lp-performance-table-consolidada-18110.test.tsx",
+      // Story 18.112 (AC10) — as faixas da Gratuita, da rota real da API até a célula da seção.
+      "components/funnels/__tests__/lp-section-faixas-dos-leads-18112.test.tsx",
     ],
     /**
      * Story 18.80 (gate do @qa) — o fuso do runner é FIXADO no do usuário.

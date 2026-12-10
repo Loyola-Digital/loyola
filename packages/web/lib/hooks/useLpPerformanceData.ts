@@ -33,7 +33,13 @@ import {
   nomesPorAnuncio,
   type LpRow,
 } from "@/lib/utils/lps-do-lancamento";
-import { faixasDaResposta, type FaixasPorLpDaEtapa } from "@/lib/utils/faixas-por-lp";
+import {
+  faixasDaResposta,
+  pessoasForaDaTabela,
+  type FaixasDosLeadsNaTela,
+  type FaixasPorLpDaEtapa,
+} from "@/lib/utils/faixas-por-lp";
+import { useFaixasDosLeadsPorLp } from "@/lib/hooks/use-faixas-dos-leads-por-lp";
 import type { TipoDeMidia } from "@/lib/utils/filtro-de-midia-do-criativo";
 import {
   opcoesDaQueryCreativePerformance,
@@ -64,6 +70,8 @@ interface LpPerformanceResult {
    * chegou; `null` = a resposta chegou SEM o campo (API anterior ao contrato 70).
    */
   faixasPorLp?: FaixasPorLpDaEtapa | null;
+  /** Story 18.112: o estado das faixas da Gratuita. Ausente = não foram pedidas. */
+  faixasDosLeads?: FaixasDosLeadsNaTela;
 }
 
 interface UseLpPerformanceDataOptions {
@@ -74,6 +82,8 @@ interface UseLpPerformanceDataOptions {
   publicoFilter?: "hot" | "cold" | "todos";
   /** Story 18.94: Vídeo / Estático / Todos pelo nome do anúncio. */
   midiaFilter?: TipoDeMidia;
+  /** Story 18.112: pede as faixas dos leads por LP. Só a etapa `free` (AC4). */
+  comFaixasDosLeads?: boolean;
 }
 
 export function useLpPerformanceData({
@@ -83,6 +93,7 @@ export function useLpPerformanceData({
   days = 30,
   publicoFilter = "todos",
   midiaFilter = "todos",
+  comFaixasDosLeads = false,
 }: UseLpPerformanceDataOptions): LpPerformanceResult {
   const apiClient = useApiClient();
 
@@ -111,6 +122,30 @@ export function useLpPerformanceData({
   const creatives = creativesQuery.data?.creatives;
   const nomeDoAnuncio = useMemo(() => nomesPorAnuncio(creatives), [creatives]);
 
+  // Story 18.112: as faixas dos MESMOS leads (mesma janela, mesmas abas), por
+  // anúncio. `lpPorAnuncio` ausente numa resposta que chegou = modo rótulo.
+  const faixasDaConsulta = useFaixasDosLeadsPorLp({
+    projectId,
+    funnelId,
+    stageId,
+    days,
+    ate: leadsQuery.hoje,
+    ativo: comFaixasDosLeads,
+    modoRotulo: !!creativesQuery.data && !lpPorAnuncio,
+    leads: leadsQuery.planilhasDosLeads,
+  });
+  const faixasPorAnuncio =
+    comFaixasDosLeads && faixasDaConsulta.tipo === "ok" ? faixasDaConsulta.porAnuncio : undefined;
+  const faixasDosLeads = useMemo((): FaixasDosLeadsNaTela | undefined => {
+    if (!comFaixasDosLeads) return undefined;
+    if (faixasDaConsulta.tipo !== "ok") return faixasDaConsulta;
+    return {
+      tipo: "ok",
+      semLinha: faixasDaConsulta.semLinha,
+      foraDaTabela: pessoasForaDaTabela(faixasDaConsulta.porAnuncio, lpPorAnuncio?.anuncios ?? []),
+    };
+  }, [comFaixasDosLeads, faixasDaConsulta, lpPorAnuncio]);
+
   const result = useMemo(() => {
     // Imposto Meta aplica a partir de 2026; o breakdown é agregado no período,
     // sem data por linha — usamos a data atual (lançamentos correntes são 2026+).
@@ -126,6 +161,7 @@ export function useLpPerformanceData({
           dataDoImposto: taxDate,
           midia: midiaFilter,
           nomeDoAnuncio,
+          faixasDosLeads: faixasPorAnuncio,
         }),
         modo: "url" as const,
       };
@@ -156,6 +192,7 @@ export function useLpPerformanceData({
     publicoFilter,
     midiaFilter,
     nomeDoAnuncio,
+    faixasPorAnuncio,
   ]);
 
   return {
@@ -168,5 +205,6 @@ export function useLpPerformanceData({
     vendasPorLp: creativesQuery.data?.vendasPorLp,
     // Story 18.107 (AC5): a API antiga é decidida pelo campo no TOPO da resposta.
     faixasPorLp: faixasDaResposta(creativesQuery.data),
+    faixasDosLeads,
   };
 }

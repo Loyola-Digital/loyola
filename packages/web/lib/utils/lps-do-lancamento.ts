@@ -27,6 +27,7 @@ import { applyMetaAdsTax } from "@/lib/utils/funnel-metrics";
 import { passaNoFiltroDeMidia, type TipoDeMidia } from "@/lib/utils/filtro-de-midia-do-criativo";
 import { leadsDaLp, type FonteDeLeads } from "@/lib/utils/leads-da-lp";
 import type { LeadsPorTemperatura } from "@/lib/utils/contagem-de-leads";
+import type { FaixasPorTemperatura } from "@loyola-x/shared";
 import { acumularFaixas, type FaixasDaLinha } from "@/lib/utils/faixas-por-lp";
 
 /** Chave da linha sem URL. `normalizeLpUrl` nunca devolve isto (sem host). */
@@ -120,6 +121,11 @@ export interface LpRow {
    * somadas pelos mesmos anúncios (e filtros) do "Ing. Únicos".
    */
   faixas?: FaixasDaLinha;
+  /**
+   * Story 18.112 (Gratuita): pessoas do "Leads" da linha por faixa, somadas pelos
+   * mesmos anúncios (e filtros) do "Leads". Ausente = a tela não tem essa conta.
+   */
+  faixasDosLeads?: FaixasDaLinha;
   /**
    * Story 18.83: presente = linha de URL (API nova). É a identidade da linha e
    * a chave do card do mini-funil. `CHAVE_SEM_LINK` na linha sem URL.
@@ -239,6 +245,8 @@ export function montarLinhasDeLpPorUrl(args: {
   midia?: TipoDeMidia;
   /** `nomesPorAnuncio(creatives)` — obrigatório na prática fora de "todos". */
   nomeDoAnuncio?: ReadonlyMap<string, string>;
+  /** Story 18.112: as faixas por anúncio da rota `faixas-por-lp` (só na Gratuita). */
+  faixasDosLeads?: ReadonlyMap<string, FaixasPorTemperatura>;
 }): LpRow[] {
   const { lpPorAnuncio, correcoes, publico } = args;
   const midia = args.midia ?? "todos";
@@ -362,6 +370,18 @@ export function montarLinhasDeLpPorUrl(args: {
     planilhaPorLinha.set(k, atual);
   }
 
+  // Story 18.112 (AC5): a faixa anda com o lead, pelo MESMO mapa anúncio → linha
+  // (correção manual e mídia incluídas), e na temperatura do texto do lead.
+  const faixasPorLinha = new Map<string, FaixasDaLinha>();
+  for (const [adId, faixas] of args.faixasDosLeads ?? []) {
+    const destino = destinoDoAnuncio.get(adId);
+    if (!destino) continue;
+    const k = destino.chave ?? CHAVE_SEM_LINK;
+    const atual = faixasPorLinha.get(k) ?? { ab: 0, c: 0, d: 0 };
+    acumularFaixas(atual, faixas[publico]);
+    faixasPorLinha.set(k, atual);
+  }
+
   const out: LpRow[] = [];
   for (const a of linhas.values()) {
     const semLink = a.lpKey === CHAVE_SEM_LINK;
@@ -396,6 +416,9 @@ export function montarLinhasDeLpPorUrl(args: {
       revenueUnico: a.revenueUnico,
       revenueTotal: a.revenueTotal,
       faixas: a.faixas,
+      ...(args.faixasDosLeads
+        ? { faixasDosLeads: faixasPorLinha.get(a.lpKey) ?? { ab: 0, c: 0, d: 0 } }
+        : {}),
       ...(a.semLink
         ? {
             semLink: {

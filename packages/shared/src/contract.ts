@@ -830,4 +830,19 @@
 // ausência do bloco `paginas` no topo (nunca pelos itens): sem ele, a
 // Consolidada das LPs mostra "—" com o aviso de API atrás. Só contagens. A Story
 // 18.107 levou a v70, então esta é a próxima livre. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 71;
+//
+// v72 (Story 18.112 — Faixa A+B, Faixa C e Faixa D por LP na tabela "Desempenho
+// de Testes de LPs", Captação Gratuita; sem migration): rota nova `GET
+// …/stages/:stageId/lead-scoring/faixas-por-lp?days=N&ate=YYYY-MM-DD`, que
+// responde `{ colunas: ["ab", "c", "d"], desde, ate, estado, porAnuncio: { itens:
+// { adId, todos, hot, cold }[], respostas, casadas, semLinha } }`, com `{ ab, c,
+// d }` em `todos`, `hot` e `cold`, e só os anúncios com alguém numa faixa. `estado`:
+// `ok` | `nao_se_aplica` (etapa que não é `free`) | `sem_lead_scoring` |
+// `falha_pesquisa` | `sem_planilha` | `falha_planilha` | `planilha_vazia` |
+// `sem_identificador`. As pessoas são os leads que a coluna "Leads" conta no modo
+// URL (a regra mora em `leads-da-linha-de-lp`, a mesma da web), cada uma no
+// anúncio do primeiro cadastro na janela; a faixa é a da Dados diários. Convidado
+// → 403. A web separa a API antiga pelo 404 `Not Found` ou pela falta das três
+// `colunas`. Só contagens; a única chave é o id do anúncio na Meta. Nenhuma rota
+// existente muda. `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 72;

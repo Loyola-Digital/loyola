@@ -15,8 +15,8 @@ import { contarLeadsDaPlanilha } from "../contagem-de-leads";
 import { CAMPOS_DO_PONTO_4, unirAbasCruasDeLeads } from "../planilhas-de-leads";
 import { ehTextoDoLeadForm } from "../leads-da-lp";
 import * as antes from "./fixtures/contagem-de-leads-antes-da-18112";
+import { AD, CONTEUDOS, TERMOS, abaSorteada, sorteador, type Aba } from "./fixtures/abas-sorteadas-18112";
 
-type Aba = { headers: string[]; rows: string[][]; columnMapping: Record<string, string | undefined> | null };
 const HOJE = "2026-11-30";
 
 function ladoALado(abas: Aba[], days: number) {
@@ -32,58 +32,6 @@ function ladoALado(abas: Aba[], days: number) {
     expect(contarLeadsDaPlanilha(aba)).toEqual(antes.contarLeadsDaPlanilha(aba));
   }
   return contagem;
-}
-
-const AD = "120250000000000001";
-const CONTEUDOS = [
-  AD, `_${AD}`, `ag:${AD}`, `ag:_${AD}`, "120250000000000002", "", "   ", "{{ad.id}}", `{"co":"${AD}","v":1}`, '{"url":"x"}',
-  '{"org","org"}', "BIO-Hot", "lpc_cold", "ad_lpredirect", "5511900000001",
-];
-const TERMOS = ["hot_lpa", "COLD_lpb", "lpa", "", "hot cold", "vencedores_lpredirect", "LPREDIRECT hot", "broad", " Hot "];
-const ORIGENS = ["meta", "Meta ", "meta-ads", "google-ads", "google", "ig", ""];
-const DATAS = [
-  "30/11/2026", "01/11/2026", "31/10/2026", "2026-11-15", "2026-11-30T23:30:00-03:00", "2026-12-01T02:00:00Z", "01/12/2026",
-  "", "sem data", "15/11/2026 10:20",
-];
-const NOMES = ["adv01", " adv01 ", "ADV01", "", "ad02"];
-/** Cabeçalhos por papel: o reconhecido, o que só o mapeamento acha, e sem o papel. */
-const CABECALHOS = {
-  date: ["data", "Created_Time", null],
-  utm_content: ["content", " UTM_Content ", "co=", "ad_id", null],
-  utm_term: ["utm_term", "Term", "t=", "adset", null],
-  utm_source: ["source", "UTM_SOURCE", "platform", null],
-  "ad name": ["Ad Name", "nome do anúncio", "adname", null],
-} as const;
-
-function sorteador(semente: number) {
-  let x = semente;
-  const numero = () => {
-    x = (x * 1103515245 + 12345) % 2147483648;
-    return x / 2147483648;
-  };
-  return { numero, um: <T>(lista: readonly T[]): T => lista[Math.floor(numero() * lista.length)]! };
-}
-
-function abaSorteada(s: ReturnType<typeof sorteador>): Aba {
-  const papeis = Object.keys(CABECALHOS) as (keyof typeof CABECALHOS)[];
-  const colunas: { papel: string; nome: string }[] = [];
-  const columnMapping: Record<string, string | undefined> = {};
-  for (const papel of papeis) {
-    const nome = s.um<string | null>(CABECALHOS[papel]);
-    if (nome) colunas.push({ papel, nome });
-    if (papel !== "ad name" && s.numero() < 0.6) columnMapping[papel] = s.numero() < 0.15 ? "coluna que sumiu" : (nome ?? "");
-  }
-  // As posições 5 e 7 (a reserva) caem em colunas diferentes a cada aba.
-  for (let i = 0; i < 4; i++) colunas.push({ papel: "outra", nome: `x${i}` });
-  colunas.sort(() => s.numero() - 0.5);
-  const valores: Record<string, readonly string[]> = {
-    date: DATAS, utm_content: CONTEUDOS, utm_term: TERMOS, utm_source: ORIGENS, "ad name": NOMES, outra: [...CONTEUDOS, ...TERMOS],
-  };
-  const rows = Array.from({ length: 40 }, () => {
-    const row = colunas.map((c) => s.um(valores[c.papel]!));
-    return s.numero() < 0.1 ? row.slice(0, 3) : row; // linha curta, como o Sheets devolve
-  });
-  return { headers: colunas.map((c) => c.nome), rows, columnMapping: s.numero() < 0.1 ? null : columnMapping };
 }
 
 describe("Story 18.112 — a contagem da tela é a mesma de antes da extração", () => {

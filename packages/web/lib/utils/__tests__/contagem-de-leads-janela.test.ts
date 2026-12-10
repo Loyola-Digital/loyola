@@ -108,12 +108,15 @@ describe("o fio: o hook passa a janela e reconta quando ela muda (PO-05/PO-07)",
     // Story 18.100: sem `leads`, a coluna mapeada da de vendas (como antes); com
     // `leads`, a canônica do layout comum (`date`, só se alguma planilha a mapeia).
     expect(hook).toMatch(/const colunaDeData = semPlanilhaDeLeads\s*\?\s*salesSheet\?\.columnMapping\?\.date\s*:\s*leadsUnidos\?\.contagem\.colunaDeData;/);
-    expect(hook).toMatch(/contarLeadsDaPlanilha\([^)]*\{\s*days,\s*colunaDeData,\s*hoje: hojeNoNavegador\(\),\s*\}\)/);
+    expect(hook).toMatch(/contarLeadsDaPlanilha\([^)]*\{\s*days,\s*colunaDeData,\s*hoje,\s*\}\)/);
+    expect(hook).toMatch(/const hoje = hojeNoNavegador\(\);/);
   });
 
   it("o memo depende de `days` e da coluna de data", () => {
     // Mutação: deps só `[planilhaParaContar]` → trocar o seletor não reconta.
     // (Story 18.100: `sheetQuery.data` virou `planilhaParaContar`, a união.)
-    expect(hook).toMatch(/\[planilhaParaContar, days, colunaDeData\]/);
+    // Story 18.112: e do `hoje`, senão a virada do dia com a tela aberta não reconta
+    // (a tela inteira está em `lp-section-faixas-dos-leads-18112.test.tsx`).
+    expect(hook).toMatch(/\[planilhaParaContar, days, colunaDeData, hoje\]/);
   });
 });

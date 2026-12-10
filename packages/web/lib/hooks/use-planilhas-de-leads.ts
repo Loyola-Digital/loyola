@@ -83,6 +83,8 @@ export interface AbasCruasDasPlanilhas {
   /** Uma por planilha, na ordem recebida; `undefined` enquanto carrega. */
   abas: (SheetData | undefined)[];
   isLoading: boolean;
+  /** Story 18.112: alguma aba está sendo lida agora, inclusive a releitura. */
+  isFetching: boolean;
   error: Error | null;
   /** Muda quando alguma aba muda — para usar como dependência de `useMemo`. */
   versao: string;
@@ -105,6 +107,7 @@ export function useAbasCruasDasPlanilhas(planilhas: FunnelSpreadsheet[]): AbasCr
   return {
     abas: resultados.map((r) => r.data),
     isLoading: resultados.some((r) => r.isLoading),
+    isFetching: resultados.some((r) => r.isFetching),
     error: resultados.find((r) => r.error)?.error ?? null,
     versao: resultados.map((r) => r.dataUpdatedAt).join(","),
   };
