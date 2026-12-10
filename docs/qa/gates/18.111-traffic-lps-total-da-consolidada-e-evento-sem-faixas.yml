@@ -1,0 +1,112 @@
+schema: 1
+story: '18.111'
+story_title: 'Total da Consolidada só com as LPs medidas, e etapa de evento sem as colunas de faixa na tabela "Desempenho de Testes de LPs"'
+gate: PASS
+status_reason: >-
+  O numerador e o conjunto do Total contam as mesmas LPs, e nenhum outro número da tabela mudou em relação à base. A
+  etapa de evento perde as três colunas, e a Paga não. Restam só itens low: casos sem teste, um plural fixo no tooltip e a
+  conferência depois do deploy.
+reviewer: 'Quinn'
+updated: '2026-12-10T01:10:00Z'
+pr: null
+branch: 'feat/18.111-consolidada-total-e-faixas-gratuita (sobre 67d20513 = origin/main, conferido com fetch)'
+commits: ['4b15b91c', 'd424b4bb', '6ed414b0']
+coderabbit_status: 'SKIPPED (CLI não instalada nesta máquina macOS)'
+
+checks:
+  code_review: >-
+    PASS. A função separa as linhas pelo que a API respondeu em `porLpKey`: medida, outro site ou sem link. A ordem das
+    checagens da 18.110 foi mantida, e a da LP ausente entrou depois do `erroConjunto` e do conjunto `null`. Um só chamador.
+  unit_tests: >-
+    PASS. Web 2991/2991, rodada pelo QA. 15 dos 22 mutantes do QA caem; 4 dos 7 vivos apontam casos sem teste (TEST-001, low).
+  acceptance_criteria: >-
+    PASS. AC1 a AC7 atendidos. A T5 fica para depois do deploy (OPS-001).
+  no_regressions: >-
+    PASS. Tabela nova e tabela da base renderizadas lado a lado: o HTML só difere na Consolidada do Total e na frase do
+    cabeçalho. A aba Meta Ads TESTE sai idêntica. O Perpétuo não usa o componente. Suíte da API não rodada: o diff não toca
+    `packages/api` nem `packages/shared`.
+  performance: 'PASS. Nenhuma consulta nova; a conta do Total é uma passada pelas linhas, dentro do memo que já existia.'
+  security: 'PASS. Sem entrada nova. A nota vai em `title`, que o React escapa.'
+  documentation: 'PASS. Dev Agent Record, File List e mutantes registrados. A 18.107 e a 18.110 só ganharam uma linha de Change Log.'
+  api_contract: >-
+    PASS. Nenhum arquivo de `packages/api` ou `packages/shared` no diff. `API_CONTRACT_VERSION` fica em 71, igual ao da
+    origin/main.
+
+verified_by_qa:
+  ran:
+    - 'Web: 2991/2991 testes. Typecheck limpo em shared, web e api. Lint sem erro nos três (1 aviso antigo na API).'
+    - >-
+      `pnpm run build` da web (shared + `next build --turbopack`): exit 0, 43/43 páginas, com chave fictícia do Clerk só
+      no processo. Saída apagada; `shared/dist` ficou com os mesmos hashes de antes.
+    - >-
+      Mesma base: 8.000 cenários sorteados (`montarLinhasDeLpPorUrl` → `lpKeysDasVisitas` → `caminhoDaLpKey`,
+      `formasDoCaminho` e `visitantesDosCaminhos` reais da API), na Paga e na Gratuita, contra um oráculo por anúncio. Com
+      `www.`, barra final, query, fragmento, raiz, correção manual, anúncio sem gasto e campanha sem dado por anúncio.
+      14.688 Totais com número, todos certos. A consulta ao Plausible foi simulada.
+    - 'Tooltip: em 11.050 notas, o que entrou, o total da coluna e a soma das partes conferem.'
+    - 'Duas linhas com o mesmo caminho (`www.` na lpKey): as duas contam no numerador, e o caminho vai uma vez ao conjunto.'
+    - >-
+      Lado a lado com a base: 1.040 pares de tabelas (Paga e Gratuita; 520 no modo da aba TESTE), com e sem atribuição de
+      venda, faixas, filtros e visitas. O Total mudou em 215, todos com resultado fora da conta. Modo rótulo igual.
+    - >-
+      `LpPerformanceSection` renderizada com hooks simulados, em `paid`, `event_capture`, `free`, `sales` e sem tipo, com
+      três estados de faixa: só a `paid` tem as três colunas, também depois de ligar o Hot/Cold.
+    - 'Dois mutantes de controle derrubaram os testes temporários do QA, que foram apagados.'
+  read_only:
+    - >-
+      `stageType`: a página da etapa passa `stage.stageType` ao `LaunchDashboard`, que o repassa sem conversão às duas
+      chamadas da seção (`launch-dashboard.tsx:819` e `:1062`). A conversão só existe na prop da tabela (`:1935`).
+    - 'Testes alterados: só os que a story autoriza. Os 5.83% viraram 5.00%, e as asserções trocadas ficaram iguais ou mais estritas.'
+  not_verified:
+    - 'Tela em navegador e dados de produção (T5).'
+
+mutations_by_qa:
+  note: 'Um por vez, com o arquivo restaurado e `git diff` limpo. Os sobreviventes foram repetidos na suíte inteira (2991).'
+  results:
+    - 'Q1 `sem_vendas` só se todas as linhas vierem sem resultado → SOBREVIVE (sem efeito: a tabela manda `null` em todas ou em nenhuma)'
+    - 'Q2 motivo das vendas antes do das visitas → 1 falha'
+    - 'Q3 carregando antes do motivo das vendas → SOBREVIVE (só atrasa o texto do "—" até as visitas chegarem)'
+    - 'Q4 LP ausente só se todas faltarem → 1 falha'
+    - 'Q5 LP ausente antes do `erroConjunto` → 1 falha'
+    - 'Q6 nota some com a taxa em 0% → SOBREVIVE. TEST-001'
+    - 'Q7 partes da nota trocadas → 9 falhas'
+    - 'Q8 e Q9 nota sem ponto de milhar → 1 falha cada'
+    - 'Q10 conjunto 0 tratado como ausente → 1 falha'
+    - 'Q11 filtro antes do modo rótulo → SOBREVIVE (só troca o motivo do "—")'
+    - 'Q12 nota sem o domínio do site → 3 falhas'
+    - 'Q13 só a última LP em outro site conta na nota → SOBREVIVE. TEST-001'
+    - 'Q14 só a última LP medida no numerador → 18 falhas'
+    - 'Q15 célula com nota lê o valor das somas → 8 falhas'
+    - 'Q16 nota vaza para as linhas → 2 falhas'
+    - 'Q17 Total com Ing. Totais → 7 falhas'
+    - 'Q18 Total só com as linhas com gasto → SOBREVIVE. TEST-001'
+    - 'Q19 "Sem link" não chega à função → 6 falhas'
+    - 'Q20 evento recebe `null` em vez de `undefined` → 1 falha'
+    - 'Q21 regra com `temEtapa` falso → 1 falha'
+    - 'Q22 a seção converte o `stageType` antes da regra → SOBREVIVE. TEST-001'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: low
+    finding: >-
+      Quatro casos certos no código não têm teste. (1) Total em 0,00% com resultado fora da conta: a nota precisa aparecer
+      (`consolidada-por-lp.ts:261`, Q6). (2) Duas LPs em outro site somadas na nota (`:257`, Q13). (3) LP medida sem gasto
+      no numerador (`lp-performance-table.tsx:1037`, Q18). (4) A seção do evento só é conferida pelo texto do fonte, então
+      converter o `stageType` antes da regra traz as colunas de volta sem derrubar teste (`launch-dashboard.tsx:1940`, Q22).
+    suggested_action: >-
+      Três casos curtos em `consolidada-por-lp-18110.test.ts` e na tabela renderizada. Para o (4), renderizar a seção com
+      os hooks simulados. Pode ir junto com a 18.112, que mexe na mesma prop.
+  - id: 'REQ-001'
+    severity: low
+    finding: >-
+      A unidade da nota é sempre plural. Com 1 resultado no total, ela diz "Conta 0 de 1 ingressos únicos"
+      (`consolidada-por-lp.ts:209`). A conta está certa, e o AC4 não define o singular.
+    suggested_action: '@po decide se vale o singular ("1 ingresso único", "1 lead").'
+  - id: 'OPS-001'
+    severity: low
+    finding: 'A T5 depende do deploy: o Total do dg-pg06 igual ao de antes, e a `event_capture` sem as três colunas.'
+    suggested_action: 'Conferir as duas telas depois do deploy da web e registrar na T5. A API não precisa de deploy por esta story.'
+
+recommendation: 'Pronto para o @devops. Nenhum item bloqueia.'
+
+waiver: { active: false }
