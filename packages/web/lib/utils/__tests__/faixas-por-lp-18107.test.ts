@@ -245,7 +245,7 @@ describe("Story 18.107 — o fio", () => {
   // Mutação: não passar o campo na seção (as colunas somem) ou passá-lo na aba TESTE.
   it("só a seção do lançamento passa as faixas à tabela", () => {
     const painel = ler("components/funnels/launch-dashboard.tsx");
-    expect(painel).toMatch(/const \{ lps, isLoading, correcoes, faixasPorLp, vendasPorLp \} = useLpPerformanceData\(/);
+    expect(painel).toMatch(/const \{ lps, isLoading, correcoes, faixasPorLp, faixasDosLeads, vendasPorLp \} = useLpPerformanceData\(/);
     // Story 18.111 (AC5): pela regra da Dados diários, com o tipo DA SEÇÃO. Mutações:
     // voltar `faixasPorLp={faixasPorLp}`, ou usar o convertido (`isPaid ? "paid" : "free"`),
     // traz as colunas de volta na etapa de evento.
@@ -258,8 +258,9 @@ describe("Story 18.107 — o fio", () => {
     expect(ler("components/funnels/meta-ads-teste-section.tsx")).not.toMatch(/faixasPorLp/);
   });
 
-  // Mutação: colunas na Gratuita, fora do lugar, ou célula sem o tooltip do %.
-  it("a tabela: só na Paga, depois de Ing. Únicos, com a célula de faixa no corpo e no Total", () => {
+  // Mutação: fora do lugar, ou célula sem o tooltip do %. (As da Gratuita, sobre o
+  // "Leads", são outra prop: Story 18.112.)
+  it("a tabela: o `faixasPorLp` só na Paga, depois de Ing. Únicos, com a célula de faixa no corpo e no Total", () => {
     const tabela = ler("lib/components/funnels/lp-performance-table.tsx");
     expect(tabela).toMatch(/const mostrarFaixas = isPaid && faixasPorLp !== undefined;/);
     expect(tabela).toMatch(/label: "Ing\. Únicos"[^\n]*\n\s+\.\.\.colunasDeFaixa\(cabecalhosDeFaixa\),/);

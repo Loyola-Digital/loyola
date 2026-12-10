@@ -258,6 +258,37 @@ export { inicioDaJanela, shiftDayKey } from "./janela-de-dias.js";
 // por aqui: o arquivo importa `./dia-do-negocio.js`, e por subpath o Turbopack
 // não resolve o `.js`.
 export { normaliseDate } from "./dia-da-planilha.js";
+// Story 18.112: quais leads a coluna "Leads" da tabela de LPs conta e em qual
+// anúncio (saiu da web, sem mudar resultado), e o formato das faixas por LP da
+// Captação Gratuita. NÃO é folha: a web também importa por aqui.
+export {
+  CABECALHOS_DE_CONTEUDO,
+  CABECALHOS_DE_TERMO,
+  CABECALHOS_DE_ORIGEM,
+  CABECALHOS_DE_AD_NAME,
+  CAMPOS_DO_PONTO_4,
+  MARCA_DO_LEAD_FORM,
+  ID_DE_ANUNCIO,
+  MOTIVO_SEM_PLANILHA_DE_LEADS,
+  MOTIVO_PLANILHA_SEM_LEADS,
+  colunaDeDataDaUniao,
+  recortarPelaJanela,
+  ehTextoDoLeadForm,
+  colunasDoLead,
+  leadDaLinha,
+  type JanelaDaContagem,
+  type DiagnosticoDaJanela,
+  type LinhasNaJanela,
+  type ColunasDoLead,
+  type TemperaturaDoLead,
+  type LeadDaLinha,
+  type FaixasDaCelula,
+  type FaixasPorTemperatura,
+  type FaixasDoModo,
+  type FaixasDoAnuncio,
+  type EstadoDasFaixasDosLeads,
+  type RespostaFaixasPorLpDosLeads,
+} from "./leads-da-linha-de-lp.js";
 // Story 44.30 — o veredito do Resumão, por regra e não por julgamento do agente.
 export {
   vereditoDoPerpetuo,

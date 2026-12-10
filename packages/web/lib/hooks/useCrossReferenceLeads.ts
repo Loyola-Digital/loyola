@@ -31,6 +31,7 @@ import {
   hojeNoNavegador,
   type LeadsPorTemperatura,
 } from "@/lib/utils/contagem-de-leads";
+import type { PlanilhasDosLeads } from "@/lib/hooks/use-faixas-dos-leads-por-lp";
 
 // Story 18.47: extrai um mapa ad_id (content/utm_content) → Ad Name de uma aba
 // (leads OU sales). Usado para nomear as respostas da pesquisa (que só têm
@@ -93,6 +94,14 @@ interface CrossReferencedLeads {
    */
   leadsPagosPorAnuncio: Record<string, LeadsPorTemperatura>;
   totalLeads: number;
+  /** Story 18.112: o "hoje" do navegador com que os leads foram contados. */
+  hoje: string;
+  /**
+   * Story 18.112: a leitura das planilhas de onde saem os leads (e só delas; a
+   * pesquisa não entra). Quem compara outra conta com a destes leads espera o
+   * `ok` sem `relendo`, e refaz a conta quando a `versao` muda.
+   */
+  planilhasDosLeads: PlanilhasDosLeads;
   isLoading: boolean;
   error?: string;
 }
@@ -241,14 +250,17 @@ export function useCrossReferenceLeads({
   const colunaDeData = semPlanilhaDeLeads
     ? salesSheet?.columnMapping?.date
     : leadsUnidos?.contagem.colunaDeData;
+  // Story 18.112: fora do memo e nas dependências. Dentro dele, a virada do dia com
+  // a tela aberta não recontava, e o "Leads" ficava na janela de ontem.
+  const hoje = hojeNoNavegador();
   const result = useMemo(
     () =>
       contarLeadsDaPlanilha(planilhaParaContar as unknown as { headers?: string[]; rows?: string[][] }, {
         days,
         colunaDeData,
-        hoje: hojeNoNavegador(),
+        hoje,
       }),
-    [planilhaParaContar, days, colunaDeData],
+    [planilhaParaContar, days, colunaDeData, hoje],
   );
 
   // Story 18.47: faixas por Ad Name a partir da aba de PESQUISA.
@@ -315,6 +327,26 @@ export function useCrossReferenceLeads({
     surveysQuery.error?.message ||
     (semPlanilhaDeLeads ? salesSheetQuery.error?.message : abasDeLeads.error?.message);
 
+  // Story 18.112: a listagem, mais as abas `leads` ou (sem nenhuma) a de vendas.
+  // Etapa sem planilha nenhuma está lida: quem diz "sem planilha" é a API.
+  const leiturasDosLeads = !semPlanilhaDeLeads ? [abasDeLeads] : salesSheet ? [salesSheetQuery] : [];
+  const leituraFalhou = !!spreadsheetsQuery.error || leiturasDosLeads.some((l) => !!l.error);
+  const leituraPendente = !spreadsheetsQuery.data || leiturasDosLeads.some((l) => l.isLoading);
+  const planilhasDosLeads: PlanilhasDosLeads = {
+    leitura: leituraFalhou ? "falhou" : leituraPendente ? "carregando" : "ok",
+    relendo: spreadsheetsQuery.isFetching || leiturasDosLeads.some((l) => l.isFetching),
+    versao: [
+      spreadsheetsQuery.dataUpdatedAt,
+      semPlanilhaDeLeads ? `${salesSheet?.id ?? ""}:${salesSheetQuery.dataUpdatedAt}` : `${idsDasPlanilhas}:${abasDeLeads.versao}`,
+    ].join("|"),
+    lidasEm: !semPlanilhaDeLeads ? abasDeLeads.lidasEm : salesSheet ? salesSheetQuery.dataUpdatedAt : Infinity,
+    reler: () =>
+      Promise.all([
+        spreadsheetsQuery.refetch(),
+        !semPlanilhaDeLeads ? abasDeLeads.reler() : salesSheet ? salesSheetQuery.refetch() : undefined,
+      ]),
+  };
+
   // Story 18.63: diagnóstico do estado das faixas (só client-side data).
   const bandsDiagnostic = useMemo(
     () => ({
@@ -328,6 +360,8 @@ export function useCrossReferenceLeads({
 
   return {
     leads: result.leads,
+    hoje,
+    planilhasDosLeads,
     leadsByAdName: result.leadsByAdName,
     adNameByContent,
     bandsByAdName: bandsResult.bandsByAdName,

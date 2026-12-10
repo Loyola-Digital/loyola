@@ -76,13 +76,18 @@ import {
   CHAVE_DA_FAIXA,
   COLUNAS_DE_FAIXA,
   ROTULO_DA_FAIXA,
+  faixasDosLeadsNaLinha,
+  faixasDosLeadsNoTotal,
   motivoDasFaixasPorLp,
   somarFaixas,
   tooltipDaCelulaDeFaixa,
   tooltipDoCabecalhoDaFaixa,
+  tooltipDoCabecalhoDaFaixaDosLeads,
   valoresDasFaixas,
+  type CelulasDeFaixa,
   type ChaveDaFaixa,
   type ColunaDeFaixa,
+  type FaixasDosLeadsNaTela,
   type FaixasPorLpDaEtapa,
 } from "@/lib/utils/faixas-por-lp";
 import {
@@ -152,6 +157,11 @@ interface LpPerformanceTableProps {
    * sem o campo (API anterior ao contrato 70) → "—" com o aviso de API atrás.
    */
   faixasPorLp?: FaixasPorLpDaEtapa | null;
+  /**
+   * Story 18.112: as faixas dos leads por LP (só na Captação Gratuita). Ausente = a
+   * tela não mostra as colunas (Aplicação, aba Meta Ads TESTE).
+   */
+  faixasDosLeads?: FaixasDosLeadsNaTela;
   /**
    * Story 18.110: os visitantes de cada LP (Plausible) para a Tx Conv.
    * Consolidada. Ausente = a tela não lê as visitas (a célula fica "pendente").
@@ -237,7 +247,7 @@ type LpSortKey =
   | "connectRate"
   | "leads"
   | "cpl"
-  // Story 18.107: Faixa A+B / C / D (Captação Paga).
+  // Story 18.107 (Paga) e 18.112 (Gratuita): Faixa A+B / C / D.
   | ChaveDaFaixa
   // Story 18.97: rank Ativo (2) → Pausado (1) → "—" (null), fora do `columns`.
   | "status";
@@ -278,8 +288,8 @@ const colunasDeTaxa = (t: Tooltips, isPaid: boolean, taxaAntiga: boolean): LpCol
       ];
 
 /**
- * Story 18.107 (AC3): as três colunas de faixa logo depois de "Ing. Únicos". O
- * tooltip do cabeçalho (AC6) vem pronto de `tooltipDoCabecalhoDaFaixa`.
+ * Story 18.107 (AC3): as três colunas de faixa logo depois de "Ing. Únicos" (na
+ * Gratuita, de "Leads": Story 18.112). O tooltip do cabeçalho vem pronto.
  * `null` = a tela não mostra as faixas.
  */
 const colunasDeFaixa = (cabecalhos: Record<ColunaDeFaixa, string> | null): LpColumn[] =>
@@ -311,10 +321,15 @@ const paidColumns = (
   { key: "connectRate", label: "Connect Rate (%)", tooltip: t.connectRate, kind: "percent" },
 ];
 
-// Captação Gratuita: ordem/colunas idênticas a hoje (só ganha sort + tooltips).
-const freeColumns = (t: Tooltips, taxaAntiga: boolean): LpColumn[] => [
+// Captação Gratuita. Story 18.112: as faixas logo depois de "Leads".
+const freeColumns = (
+  t: Tooltips,
+  taxaAntiga: boolean,
+  cabecalhosDeFaixa: Record<ColunaDeFaixa, string> | null = null,
+): LpColumn[] => [
   { key: "investimento", label: "Investimento (R$)", tooltip: t.investimento, kind: "currency" },
   { key: "leads", label: "Leads", tooltip: t.leads, kind: "int" },
+  ...colunasDeFaixa(cabecalhosDeFaixa),
   { key: "cpl", label: "CPL", tooltip: t.cpl, kind: "currency" },
   { key: "cpm", label: "CPM", tooltip: t.cpm, kind: "currency" },
   { key: "cpc", label: "CPC", tooltip: t.cpc, kind: "currency" },
@@ -339,6 +354,8 @@ type LpComputedRow = {
   campanhasAtivas?: string[];
   /** Story 18.110: a Consolidada da linha, com o motivo quando não há número. */
   consolidada: TxConvConsolidada;
+  /** Story 18.112: as faixas da linha na Gratuita, com o título de cada célula. */
+  faixasDosLeads: CelulasDeFaixa | null;
 };
 
 /** Story 18.97 (AC4): Ativo primeiro, depois Pausado; "—" fica no fim. */
@@ -414,23 +431,14 @@ function CelulaDeTaxa({
 
 /**
  * Story 18.107 (P-2): o número de pessoas na célula; o % sobre o "Ing. Únicos"
- * da linha no tooltip. Com motivo, "—" e o motivo (AC5).
+ * da linha no tooltip. Com motivo, "—" e o motivo (AC5). Na Gratuita (18.112), o
+ * % é sobre o "Leads"; sem título, a conta ainda está carregando.
  */
-function CelulaDeFaixa({
-  valor,
-  ingressosUnicos,
-  motivo,
-  ehTotal = false,
-}: {
-  valor: number | null;
-  ingressosUnicos: number;
-  motivo: string | null;
-  ehTotal?: boolean;
-}) {
+function CelulaDeFaixa({ valor, titulo }: { valor: number | null; titulo: string | undefined }) {
   return (
     <span
-      className={valor === null ? "cursor-help text-muted-foreground" : "cursor-help"}
-      title={tooltipDaCelulaDeFaixa(valor, ingressosUnicos, motivo, ehTotal)}
+      className={`${titulo ? "cursor-help" : ""} ${valor === null ? "text-muted-foreground" : ""}`.trim() || undefined}
+      title={titulo}
     >
       {formatInt(valor)}
     </span>
@@ -814,6 +822,7 @@ export function LpPerformanceTable({
   taxaAntiga = false,
   vendasPorLp,
   faixasPorLp,
+  faixasDosLeads,
   visitasDasLps = VISITAS_PENDENTES,
   filtrosDaConsolidada,
 }: LpPerformanceTableProps) {
@@ -827,8 +836,7 @@ export function LpPerformanceTable({
   const tooltips: Tooltips = modoUrl
     ? { ...COLUMN_TOOLTIPS, ...COLUMN_TOOLTIPS_POR_URL }
     : COLUMN_TOOLTIPS;
-  // Story 18.107: as faixas só na Paga, e só onde a tela passou o campo (AC3).
-  // A Gratuita é a fatia seguinte (decisão da T0).
+  // Story 18.107: as faixas da Paga, só onde a tela passou o campo (AC3).
   const mostrarFaixas = isPaid && faixasPorLp !== undefined;
   const motivoFaixas = mostrarFaixas ? motivoDasFaixasPorLp(faixasPorLp, vendasPorLp) : null;
   const cabecalhosDeFaixa = mostrarFaixas
@@ -836,7 +844,16 @@ export function LpPerformanceTable({
         COLUNAS_DE_FAIXA.map((c) => [c, tooltipDoCabecalhoDaFaixa(c, faixasPorLp, motivoFaixas, modoUrl)]),
       ) as Record<ColunaDeFaixa, string>)
     : null;
-  const columns = isPaid ? paidColumns(tooltips, taxaAntiga, cabecalhosDeFaixa) : freeColumns(tooltips, taxaAntiga);
+  // Story 18.112: as da Gratuita, sobre o "Leads", com estado e motivos próprios.
+  const faixasDaGratuita = isPaid ? undefined : faixasDosLeads;
+  const cabecalhosDaGratuita = faixasDaGratuita
+    ? (Object.fromEntries(
+        COLUNAS_DE_FAIXA.map((c) => [c, tooltipDoCabecalhoDaFaixaDosLeads(c, faixasDaGratuita)]),
+      ) as Record<ColunaDeFaixa, string>)
+    : null;
+  const columns = isPaid
+    ? paidColumns(tooltips, taxaAntiga, cabecalhosDeFaixa)
+    : freeColumns(tooltips, taxaAntiga, cabecalhosDaGratuita);
 
   // Várias LPs podem ficar abertas ao mesmo tempo: comparar página A com página
   // B é o motivo de existir do mini-funil, e um acordeão de uma linha só
@@ -902,9 +919,11 @@ export function LpPerformanceTable({
         estado: visitasDasLps,
         filtros: filtrosDaConsolidada,
       });
+      const dosLeads = faixasDaGratuita ? faixasDosLeadsNaLinha(row, faixasDaGratuita) : null;
       return {
         lpName: row.lpName,
         consolidada,
+        faixasDosLeads: dosLeads,
         leadsFonte: row.leadsFonte,
         lpKey: row.lpKey,
         url: row.url,
@@ -933,7 +952,7 @@ export function LpPerformanceTable({
           cpl: m.cpl ?? null,
           status: row.status === "active" || row.status === "paused" ? RANK_DO_STATUS[row.status] : null,
           // Story 18.107: as faixas da linha (o "—" vem do motivo próprio, AC5).
-          ...(mostrarFaixas ? valoresDasFaixas(row.faixas, motivoFaixas) : SEM_FAIXAS),
+          ...(mostrarFaixas ? valoresDasFaixas(row.faixas, motivoFaixas) : (dosLeads?.valores ?? SEM_FAIXAS)),
         }, motivoSemVendas),
       };
     });
@@ -947,7 +966,13 @@ export function LpPerformanceTable({
       const bv = b.values[sortCol] ?? 0;
       return sortDir === "asc" ? av - bv : bv - av;
     });
-  }, [rows, isPaid, sortCol, sortDir, motivoSemVendas, mostrarFaixas, motivoFaixas, visitasDasLps, filtrosDaConsolidada]);
+  }, [rows, isPaid, sortCol, sortDir, motivoSemVendas, mostrarFaixas, motivoFaixas, faixasDaGratuita, visitasDasLps, filtrosDaConsolidada]);
+
+  // Story 18.112 (AC4): o Total das faixas da Gratuita, sem os leads do pixel.
+  const totalDosLeads = useMemo(
+    () => (faixasDaGratuita ? faixasDosLeadsNoTotal(rows, faixasDaGratuita) : null),
+    [rows, faixasDaGratuita],
+  );
 
   // Story 18.62: linha "Total" no rodapé. Aditivas = soma dos inputs crus de
   // TODAS as `rows` (não `sortedRows` → imune ao sort, AC4); derivadas =
@@ -1023,9 +1048,9 @@ export function LpPerformanceTable({
       // Story 18.97: status não soma — o Total fica vazio nessa coluna.
       status: null,
       // Story 18.107 (AC3): o Total soma as linhas.
-      ...(mostrarFaixas ? valoresDasFaixas(somarFaixas(rows), motivoFaixas) : SEM_FAIXAS),
+      ...(mostrarFaixas ? valoresDasFaixas(somarFaixas(rows), motivoFaixas) : (totalDosLeads?.valores ?? SEM_FAIXAS)),
     }, motivoSemVendas);
-  }, [rows, isPaid, motivoSemVendas, mostrarFaixas, motivoFaixas]);
+  }, [rows, isPaid, motivoSemVendas, mostrarFaixas, motivoFaixas, totalDosLeads]);
 
   // Story 18.110 (AC4): visitantes únicos do conjunto das LPs visíveis no
   // denominador — consulta própria na API, nunca a soma das linhas.
@@ -1170,8 +1195,11 @@ export function LpPerformanceTable({
                       {CHAVES_DE_FAIXA.has(col.key) ? (
                         <CelulaDeFaixa
                           valor={row.values[col.key]}
-                          ingressosUnicos={row.values.ingressosUnicos ?? 0}
-                          motivo={motivoFaixas}
+                          titulo={
+                            row.faixasDosLeads
+                              ? row.faixasDosLeads.titulos[col.key as ChaveDaFaixa]
+                              : tooltipDaCelulaDeFaixa(row.values[col.key], row.values.ingressosUnicos ?? 0, motivoFaixas)
+                          }
                         />
                       ) : (
                         <CelulaDeTaxa
@@ -1235,9 +1263,11 @@ export function LpPerformanceTable({
                   {CHAVES_DE_FAIXA.has(col.key) ? (
                     <CelulaDeFaixa
                       valor={totalsRow[col.key]}
-                      ingressosUnicos={totalsRow.ingressosUnicos ?? 0}
-                      motivo={motivoFaixas}
-                      ehTotal
+                      titulo={
+                        totalDosLeads
+                          ? totalDosLeads.titulos[col.key as ChaveDaFaixa]
+                          : tooltipDaCelulaDeFaixa(totalsRow[col.key], totalsRow.ingressosUnicos ?? 0, motivoFaixas, true)
+                      }
                     />
                   ) : (
                     <CelulaDeTaxa

@@ -108,7 +108,7 @@ describe("RevenuecatOverviewBlock — cada memorial abre (AC1, AC9d)", () => {
       expect(texto, rotulo).toContain(rotulo);
       expect(texto, rotulo).toMatch(/segue o filtro de 90 dias/);
     }
-  });
+  }, 60_000); // 15 memoriais abertos em série: com a máquina carregada passa dos 5 s padrão
 
   it("FORA de qualquer TooltipProvider o bloco não quebra e o memorial abre: o provider é local (AC1d)", async () => {
     expect(() => render(bloco)).not.toThrow();

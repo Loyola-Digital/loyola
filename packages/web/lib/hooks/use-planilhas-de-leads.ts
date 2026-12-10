@@ -83,9 +83,15 @@ export interface AbasCruasDasPlanilhas {
   /** Uma por planilha, na ordem recebida; `undefined` enquanto carrega. */
   abas: (SheetData | undefined)[];
   isLoading: boolean;
+  /** Story 18.112: alguma aba está sendo lida agora, inclusive a releitura. */
+  isFetching: boolean;
   error: Error | null;
   /** Muda quando alguma aba muda — para usar como dependência de `useMemo`. */
   versao: string;
+  /** Story 18.112: a hora da leitura mais ANTIGA entre as abas (`Infinity` sem nenhuma). */
+  lidasEm: number;
+  /** Story 18.112: relê todas as abas. Termina quando a última termina. */
+  reler: () => Promise<unknown>;
 }
 
 /** As abas cruas das planilhas (ponto 4), com a chave de `useSheetData`. */
@@ -105,7 +111,10 @@ export function useAbasCruasDasPlanilhas(planilhas: FunnelSpreadsheet[]): AbasCr
   return {
     abas: resultados.map((r) => r.data),
     isLoading: resultados.some((r) => r.isLoading),
+    isFetching: resultados.some((r) => r.isFetching),
     error: resultados.find((r) => r.error)?.error ?? null,
     versao: resultados.map((r) => r.dataUpdatedAt).join(","),
+    lidasEm: Math.min(...resultados.map((r) => r.dataUpdatedAt)),
+    reler: () => Promise.all(resultados.map((r) => r.refetch())),
   };
 }

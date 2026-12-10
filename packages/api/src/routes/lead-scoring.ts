@@ -19,7 +19,11 @@ import { decrypt } from "../services/encryption.js";
 import { fetchCampaignInsights, fetchAllAdSetInsights, fetchAllAdInsights, decryptAccountToken } from "../services/meta-ads.js";
 import { applyMetaTax } from "../utils/meta-tax.js";
 import { phoneTail } from "../utils/lead-origin.js";
-import { inicioDaJanela } from "@loyola-x/shared";
+import {
+  inicioDaJanela,
+  type EstadoDasFaixasDosLeads,
+  type RespostaFaixasPorLpDosLeads,
+} from "@loyola-x/shared";
 import { businessToday } from "../utils/sale-date.js";
 import { colunasDeEmail, colunasDeTelefone } from "../services/colunas-da-pesquisa.js";
 import {
@@ -41,6 +45,12 @@ import {
   type LeadDaEtapa,
   type RespostaComFaixa,
 } from "../utils/faixas-por-dia.js";
+import {
+  contarFaixasDosLeadsPorAnuncio,
+  leadsDaPlanilhaDeVendas,
+  leadsDasPlanilhasDeLeads,
+  type LeadsDaTabelaDeLps,
+} from "../utils/faixas-dos-leads-por-lp.js";
 import type { Database } from "../db/client.js";
 // Story 18.105 — a mesma conta de "Ingressos únicos" do `sales-data`.
 import { compradoresUnicosDaEtapa } from "./stage-sales-data.js";
@@ -2020,6 +2030,87 @@ export default fp(async function leadScoringRoutes(fastify) {
       if (motivo) return { ...base, configurado: true, fonte, motivo };
 
       return { desde, ate, colunas, configurado: true, fonte, ...contarFaixasPorDia(respostas, leadsDaEtapa, { desde, ate }) };
+    },
+  );
+
+  /**
+   * Story 18.112 (AC1): as planilhas de onde a tabela de LPs tira o "Leads" — todas
+   * as `leads` da etapa; sem nenhuma, a primeira `sales` (a web não aplica aqui o
+   * recorte de campanha da Dados diários). `null` = a etapa não tem nenhuma.
+   */
+  async function leadsDaTabelaDeLps(funnelId: string, stageId: string): Promise<LeadsDaTabelaDeLps | null> {
+    const ler = async (planilha: typeof funnelSpreadsheets.$inferSelect) => ({
+      planilha,
+      dados: await readSheetData(planilha.spreadsheetId, planilha.sheetName),
+    });
+    const deLeads = await buscarPlanilhasDeLeads(fastify.db, stageId);
+    if (deLeads.length > 0) return leadsDasPlanilhasDeLeads(await Promise.all(deLeads.map(ler)));
+    // A mesma consulta da listagem em que a web procura a `sales` (sem ordenação).
+    const planilhas = await fastify.db
+      .select()
+      .from(funnelSpreadsheets)
+      .where(and(eq(funnelSpreadsheets.funnelId, funnelId), eq(funnelSpreadsheets.stageId, stageId)));
+    const vendas = planilhas.find((p) => p.type === "sales");
+    return vendas ? leadsDaPlanilhaDeVendas(await ler(vendas)) : null;
+  }
+
+  // GET /api/projects/:projectId/funnels/:funnelId/stages/:stageId/lead-scoring/faixas-por-lp?days=N&ate=YYYY-MM-DD
+  // Story 18.112: Faixa A+B, Faixa C e Faixa D por anúncio, para a tabela "Desempenho
+  // de Testes de LPs" da Captação Gratuita. SÓ contagens (AC9): a única chave é o id
+  // do anúncio na Meta. Convidado não lê a planilha de leads (`google-sheets.ts`),
+  // então também não lê a conta feita sobre ela.
+  fastify.get(
+    "/api/projects/:projectId/funnels/:funnelId/stages/:stageId/lead-scoring/faixas-por-lp",
+    async (request, reply) => {
+      if (request.userRole === "guest") return reply.code(403).send({ error: "Acesso negado" });
+      const params = paramsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+      const query = faixasPorDiaQuerySchema.safeParse(request.query);
+      if (!query.success) return reply.code(400).send({ error: "Parâmetros inválidos" });
+      const { projectId, funnelId, stageId } = params.data;
+
+      const project = await getProjectAccess(projectId, request.userId, request.userRole);
+      if (!project) return reply.code(404).send({ error: "Projeto não encontrado" });
+      const stage = await getStage(stageId, funnelId, projectId);
+      if (!stage) return reply.code(404).send({ error: "Etapa não encontrada" });
+
+      // O `ate` é o "hoje" do navegador, o mesmo da contagem da coluna "Leads"; a
+      // janela volta na resposta para a web conferir (AC7.7).
+      const { days } = query.data;
+      const ate = query.data.ate ?? businessToday();
+      const resposta = (
+        estado: EstadoDasFaixasDosLeads,
+        porAnuncio: RespostaFaixasPorLpDosLeads["porAnuncio"] = { itens: [], respostas: 0, casadas: 0, semLinha: 0 },
+      ): RespostaFaixasPorLpDosLeads => ({
+        colunas: COLUNAS_DAS_FAIXAS,
+        desde: inicioDaJanela(days, ate),
+        ate,
+        estado,
+        porAnuncio,
+      });
+
+      // A Paga tem as dela (18.107); evento e Aplicação não têm estas colunas (AC4).
+      if (stage.stageType !== "free") return resposta("nao_se_aplica");
+
+      const leitura = await respostasComFaixaDaEtapa(fastify.db, stageId, projectId);
+      if (!leitura.configurado) return resposta("sem_lead_scoring");
+      if ("erro" in leitura) {
+        fastify.log.warn({ err: leitura.erro, stageId }, "faixas-por-lp: falha ao ler as respostas");
+        return resposta("falha_pesquisa");
+      }
+
+      let leads: LeadsDaTabelaDeLps | null;
+      try {
+        leads = await leadsDaTabelaDeLps(funnelId, stageId);
+      } catch (err) {
+        fastify.log.warn({ err, stageId }, "faixas-por-lp: falha ao ler os leads");
+        return resposta("falha_planilha");
+      }
+      if (!leads) return resposta("sem_planilha");
+      if (leads.tabela.rows.length === 0) return resposta("planilha_vazia");
+      if (!leads.temIdentificador) return resposta("sem_identificador");
+
+      return resposta("ok", contarFaixasDosLeadsPorAnuncio(leitura.respostas, leads, { days, ate }));
     },
   );
 

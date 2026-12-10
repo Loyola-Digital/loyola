@@ -37,7 +37,13 @@
  *
  * Função pura: sem banco, sem planilha, sem relógio.
  */
-import { normaliseDate, passaNoRecorteDasCampanhas, type CampanhaDoRecorte } from "@loyola-x/shared";
+import {
+  MOTIVO_PLANILHA_SEM_LEADS,
+  MOTIVO_SEM_PLANILHA_DE_LEADS,
+  normaliseDate,
+  passaNoRecorteDasCampanhas,
+  type CampanhaDoRecorte,
+} from "@loyola-x/shared";
 import { phoneTail } from "./lead-origin.js";
 
 /** Uma resposta da pesquisa, já com a faixa decidida pelo Lead Scoring. */
@@ -99,11 +105,26 @@ export function colunaDaFaixa(faixa: string | null): ColunaDaFaixa | null {
   return null;
 }
 
-export function contarFaixasPorDia(
+/** O casamento das respostas com os leads, sem olhar dia nem anúncio. */
+export interface FaixaPorLead {
+  /** Posição do lead na lista → a coluna da faixa (`null` = faixa fora de A–D). */
+  faixaDoLead: Map<number, ColunaDaFaixa | null>;
+  /** Respostas com e-mail ou telefone. */
+  respostas: number;
+  /** As que não casaram com nenhum lead. */
+  semLead: number;
+}
+
+/**
+ * Quem respondeu o quê: e-mail e, sem casamento, os 8 últimos dígitos do
+ * telefone. O primeiro lead da lista com aquele contato vence, e a primeira
+ * resposta que casa com ele também. Saiu de `contarFaixasPorDia` na Story 18.112
+ * para as faixas por LP da Gratuita casarem com a MESMA regra.
+ */
+export function faixaPorLead(
   respostas: readonly RespostaComFaixa[],
-  leads: readonly LeadDaEtapa[],
-  janela: { desde: string; ate: string },
-): ContagemDeFaixasPorDia {
+  leads: readonly Pick<LeadDaEtapa, "email" | "telefone">[],
+): FaixaPorLead {
   // Índices dos leads: o primeiro registro vence, como na web.
   const leadPorEmail = new Map<string, number>();
   const leadPorTelefone = new Map<string, number>();
@@ -134,6 +155,16 @@ export function contarFaixasPorDia(
     // A primeira resposta da pessoa vence (AC4).
     if (!faixaDoLead.has(lead)) faixaDoLead.set(lead, colunaDaFaixa(resposta.faixa));
   }
+
+  return { faixaDoLead, respostas: comIdentificador, semLead };
+}
+
+export function contarFaixasPorDia(
+  respostas: readonly RespostaComFaixa[],
+  leads: readonly LeadDaEtapa[],
+  janela: { desde: string; ate: string },
+): ContagemDeFaixasPorDia {
+  const { faixaDoLead, respostas: comIdentificador, semLead } = faixaPorLead(respostas, leads);
 
   const porDia = new Map<string, FaixasDoDia>();
   for (const [lead, coluna] of faixaDoLead) {
@@ -230,11 +261,12 @@ export function respostasComFaixa(
 /** De onde veio a lista contra a qual as respostas são casadas (AC8). */
 export type FonteDaLista = "leads" | "compradores";
 
-/** AC1 — etapa (não Paga) sem planilha `leads` e sem planilha vinculada. */
-export const MOTIVO_SEM_PLANILHA_DE_LEADS =
-  "Etapa sem planilha de leads para casar as respostas da pesquisa. Vincule a planilha de leads na aba Planilhas.";
-/** AC1 — planilha lida, mas vazia ou com todas as linhas fora do recorte de campanha. */
-export const MOTIVO_PLANILHA_SEM_LEADS = "A planilha de leads da etapa não tem leads no recorte da etapa.";
+/**
+ * AC1 — etapa (não Paga) sem planilha `leads` e sem planilha vinculada; e planilha
+ * lida, mas vazia ou com todas as linhas fora do recorte de campanha. Os textos
+ * moram no shared desde a 18.112: a tabela de LPs mostra os mesmos.
+ */
+export { MOTIVO_SEM_PLANILHA_DE_LEADS, MOTIVO_PLANILHA_SEM_LEADS };
 /** AC7 — Paga sem planilha de vendas `capture` e sem Kiwify. */
 export const MOTIVO_SEM_FONTE_DE_VENDAS =
   "Etapa sem vendas de ingresso (planilha de vendas ou Kiwify) para casar as respostas da pesquisa.";

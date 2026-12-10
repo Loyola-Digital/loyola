@@ -1830,7 +1830,8 @@ interface LpPerformanceSectionProps {
   stageType?: StageType;
 }
 
-function LpPerformanceSection({
+/** Exportada para o teste de fio da Story 18.112 (da rota até a célula). */
+export function LpPerformanceSection({
   projectId,
   funnelId,
   stageId,
@@ -1842,13 +1843,16 @@ function LpPerformanceSection({
   // Story 18.94: Vídeo / Estático / Todos pelo nome do anúncio — vale junto com o Hot/Cold.
   const [midiaFilter, setMidiaFilter] = useState<TipoDeMidia>(FILTRO_DE_MIDIA_PADRAO);
 
-  const { lps, isLoading, correcoes, faixasPorLp, vendasPorLp } = useLpPerformanceData({
+  const { lps, isLoading, correcoes, faixasPorLp, faixasDosLeads, vendasPorLp } = useLpPerformanceData({
     projectId,
     funnelId,
     stageId,
     days,
     publicoFilter,
     midiaFilter,
+    // Story 18.112 (AC4): só a Captação Gratuita. O `stageType` é o da seção: a
+    // tabela recebe "free" também na Aplicação.
+    comFaixasDosLeads: stageType === "free",
   });
 
   // Story 18.110: os visitantes de cada LP (Plausible) para a Consolidada. Só
@@ -1938,6 +1942,8 @@ function LpPerformanceSection({
           // Story 18.111 (AC5): a etapa de evento não tem as colunas. A regra usa o
           // `stageType` da seção: o convertido acima diz "paid" também para ela.
           faixasPorLp={deveMostrarColunasDeFaixa(stageType, true) ? faixasPorLp : undefined}
+          // Story 18.112: as da Gratuita, sobre os leads da linha (ausente nas demais).
+          faixasDosLeads={faixasDosLeads}
           // Story 18.110: a Consolidada por LP (visitas do Plausible + filtros da seção).
           visitasDasLps={visitasDasLps}
           filtrosDaConsolidada={filtrosDaConsolidada}

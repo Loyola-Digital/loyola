@@ -14,6 +14,12 @@
  * Todos mostraria planilha para a mesma página.
  */
 
+// Story 18.112: a marca do Lead Form (18.100, AC4e) mora no shared, porque a API
+// conta as faixas por LP com a mesma regra. Pela raiz, não por subpath (#1108).
+import { MARCA_DO_LEAD_FORM, ehTextoDoLeadForm } from "@loyola-x/shared";
+
+export { MARCA_DO_LEAD_FORM, ehTextoDoLeadForm };
+
 export type FonteDeLeads = "planilha" | "pixel";
 
 export function leadsDaLp(
@@ -52,23 +58,6 @@ export function lpsDaPlanilha(
     if (m) lps.add(`lp${m[1]}`);
   }
   return lps;
-}
-
-/**
- * Story 18.100 (AC4e, A-6) — a marca, POR LINHA, do lead que veio do Lead Form
- * da Meta: o texto de LP (`utm_content` + `utm_term`) traz `lpredirect`, que é
- * o sufixo das campanhas de Lead Form (`…_vencedores-v2_lpredirect`). Nenhum
- * campo do banco diz que a planilha é de Lead Form, então a marca é o texto.
- *
- * O formulário é instantâneo: o lead não passou por página nenhuma. Ele conta
- * no card, no Top Criativos e na linha `LPR` do modo rótulo, mas não sobe a
- * linha de URL de uma página (modo URL) nem diz, sozinho, que um funil marca LP.
- */
-export const MARCA_DO_LEAD_FORM = "lpredirect";
-
-/** O texto de LP (já em minúsculas ou não) é de uma linha do Lead Form? */
-export function ehTextoDoLeadForm(textoDeLp: string): boolean {
-  return textoDeLp.toLowerCase().includes(MARCA_DO_LEAD_FORM);
 }
 
 /**

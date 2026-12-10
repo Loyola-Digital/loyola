@@ -268,6 +268,18 @@ describe("Story 18.111 — o Total conta só as LPs medidas, na tabela", () => {
     expect(celulaDoTotal(container, "Ing. Únicos").textContent).toBe("12");
   });
 
+  // QA da 18.111, Q18. Mutação: o Total só com as linhas com gasto → 4 ÷ 120.
+  it("LP medida sem gasto no período: o resultado dela entra no numerador, sem nota", () => {
+    const { container } = render(tabela({ rows: [LINHAS[0]!, { ...LINHAS[1]!, investimento: 0 }] }));
+    expect(totalDe(container)).toEqual(["5.00%", null]);
+  });
+
+  it("Total em 0.00% com resultado na 'Sem link': o número e a nota", () => {
+    const zeradas = LINHAS.slice(0, 2).map((l) => ({ ...l, ingressosUnicos: 0 }));
+    const { container } = render(tabela({ rows: [...zeradas, LINHAS[2]!] }));
+    expect(totalDe(container)).toEqual(["0.00%", NOTA_PAGA.replace("6 de 7", "0 de 1")]);
+  });
+
   it("nada de fora: o número sem tooltip e sem cursor de ajuda", () => {
     const { container } = render(tabela({ rows: LINHAS.slice(0, 2) }));
     expect(totalDe(container)).toEqual(["5.00%", null]);

@@ -15,13 +15,25 @@
  * do investimento ao lado, pela régua do shared (`inicioDaJanela`, 18.80). Antes
  * o hook recebia `days` e nunca usava: no `fz-m2` em 30 dias a tabela mostrava
  * 525 leads de julho/agosto ao lado de R$ 0 de investimento.
+ *
+ * Story 18.112: a regra de cada LINHA (janela, colunas, pago, Lead Form,
+ * temperatura, anúncio) mora em `@loyola-x/shared` (`leads-da-linha-de-lp`),
+ * porque a API conta as faixas por LP sobre os mesmos leads. Aqui ficam os
+ * totais que a tela mostra, iguais aos de antes.
  */
 
-import { inicioDaJanela } from "@loyola-x/shared/src/janela-de-dias";
-import { ehOrigemPagaDeLead } from "@loyola-x/shared/src/leads-pagos";
-import { utmContentEfetivo } from "@/lib/utils/normalize-answer";
-import { ehTextoDoLeadForm } from "@/lib/utils/leads-da-lp";
-import { normaliseDate } from "@/lib/utils/spreadsheet-filters";
+// Pela raiz, não por subpath: o módulo importa outros do shared (18.103, #1108).
+import {
+  CABECALHOS_DE_AD_NAME,
+  colunasDoLead,
+  leadDaLinha,
+  recortarPelaJanela,
+  type DiagnosticoDaJanela,
+  type JanelaDaContagem,
+  type TemperaturaDoLead,
+} from "@loyola-x/shared";
+
+export { recortarPelaJanela, type JanelaDaContagem };
 
 /** Leads pagos com a temperatura que o TEXTO do lead declara (AC7/PO-07). */
 export interface LeadsPorTemperatura {
@@ -62,19 +74,10 @@ export interface ContagemDeLeads {
    * planilha que TEM a coluna; `colunaAusente` = coluna mapeada que não está no
    * cabeçalho (renomeada) — aí NÃO se filtra (PO-04).
    */
-  janela: { aplicada: boolean; foraDaJanela: number; semData: number; colunaAusente: boolean };
+  janela: DiagnosticoDaJanela;
 }
 
 type Planilha = { headers?: string[]; rows?: string[][] } | null | undefined;
-
-/** Story 18.85 — o período do seletor, com o "hoje" explícito (o do navegador). */
-export interface JanelaDaContagem {
-  days: number;
-  /** `columnMapping.date` da planilha de leads. Vazio = sem coluna de data. */
-  colunaDeData: string | null | undefined;
-  /** `YYYY-MM-DD` de hoje no navegador — ver `hojeNoNavegador`. */
-  hoje: string;
-}
 
 /**
  * Hoje no fuso do navegador, `YYYY-MM-DD` — a mesma conta de
@@ -83,47 +86,6 @@ export interface JanelaDaContagem {
  */
 export function hojeNoNavegador(agora: Date = new Date()): string {
   return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(agora.getDate()).padStart(2, "0")}`;
-}
-
-/**
- * As linhas dentro da janela. Mesma regra de `filterSheetRowsByDays` — data
- * ilegível numa planilha COM coluna de data fica fora (AC4) — com UMA
- * diferença deliberada (PO-04): coluna mapeada que não existe no cabeçalho
- * (renomeada na planilha) não zera a contagem calada. Conta como "sem coluna
- * de data" e não filtra, como o mini-funil faz (`dataIdx !== -1`). O
- * `filterSheetRowsByDays` zera nesse caso — não copiado.
- */
-export function recortarPelaJanela(
-  headers: string[],
-  rows: string[][],
-  janela: JanelaDaContagem | undefined,
-): { linhas: string[][]; janela: ContagemDeLeads["janela"] } {
-  const semFiltro = (colunaAusente: boolean) => ({
-    linhas: rows,
-    janela: { aplicada: false, foraDaJanela: 0, semData: 0, colunaAusente },
-  });
-  const coluna = (janela?.colunaDeData ?? "").trim().toLowerCase();
-  if (!janela || !coluna) return semFiltro(false);
-  // Mesmo casamento do servidor (`funnel-spreadsheets.ts`, `findCol`).
-  const idx = headers.findIndex((h) => (h ?? "").trim().toLowerCase() === coluna);
-  if (idx === -1) return semFiltro(true);
-
-  const inicio = inicioDaJanela(janela.days, janela.hoje);
-  let foraDaJanela = 0;
-  let semData = 0;
-  const linhas = rows.filter((row) => {
-    const dia = normaliseDate(row[idx]);
-    if (!dia) {
-      semData++;
-      return false;
-    }
-    if (dia < inicio || dia > janela.hoje) {
-      foraDaJanela++;
-      return false;
-    }
-    return true;
-  });
-  return { linhas, janela: { aplicada: true, foraDaJanela, semData, colunaAusente: false } };
 }
 
 export function contarLeadsDaPlanilha(planilha: Planilha, janelaPedida?: JanelaDaContagem): ContagemDeLeads {
@@ -147,42 +109,25 @@ export function contarLeadsDaPlanilha(planilha: Planilha, janelaPedida?: JanelaD
   // Story 18.85: recorta ANTES de contar — todas as contagens abaixo (por
   // anúncio, por Ad Name, por LP) passam a ser do período do seletor.
   const { linhas: rows, janela } = recortarPelaJanela(headers, todas, janelaPedida);
-  // Story 18.47: localiza colunas por CABEÇALHO (robusto entre abas de etapas
-  // diferentes); cai pras posições legadas (5/7) quando o header não existe.
-  const findCol = (names: string[], fallback: number): number => {
-    const idx = headers.findIndex((h) => names.includes((h ?? "").trim().toLowerCase()));
-    return idx >= 0 ? idx : fallback;
-  };
-  const CONTENT_INDEX = findCol(["content", "utm_content", "co="], 5); // utm_content = adId
-  const TERM_INDEX = findCol(["utm_term", "term", "t="], 7); // utm_term (lpX/hot/cold)
-
-  // Story 18.46: localiza a coluna `source` (utm_source) pelo cabeçalho.
-  // Lead pago = source ∈ ORIGENS_PAGAS_DE_LEAD (Story 18.89: era uma cópia
-  // local `{meta, google}`); o resto (ig, etc.) é orgânico.
-  const SOURCE_INDEX = headers.findIndex((h) => {
-    const n = (h ?? "").trim().toLowerCase();
-    return n === "source" || n === "utm_source";
-  });
+  const colunas = colunasDoLead(headers);
   // Story 18.47: coluna "Ad Name" da planilha — agrupar leads por nome do
   // criativo (soma todos os ad_ids). Localiza por cabeçalho (robusto).
-  const AD_NAME_INDEX = headers.findIndex((h) => {
-    const n = (h ?? "").trim().toLowerCase();
-    return n === "ad name" || n === "ad_name" || n === "adname" || n === "nome do anúncio" || n === "nome do anuncio";
-  });
-  const isPaidRow = (row: string[]): boolean => {
-    if (SOURCE_INDEX < 0) return true; // sem coluna source → não filtra (fallback)
-    return ehOrigemPagaDeLead(row[SOURCE_INDEX]);
-  };
-  const somar = (alvo: Record<string, LeadsPorTemperatura>, chave: string, haystack: string) => {
+  const AD_NAME_INDEX = headers.findIndex((h) =>
+    (CABECALHOS_DE_AD_NAME as readonly string[]).includes((h ?? "").trim().toLowerCase()),
+  );
+  const somar = (
+    alvo: Record<string, LeadsPorTemperatura>,
+    chave: string,
+    temperatura: TemperaturaDoLead | null,
+  ) => {
     if (!alvo[chave]) alvo[chave] = { hot: 0, cold: 0, total: 0 };
     alvo[chave].total += 1;
-    if (haystack.includes("hot")) alvo[chave].hot += 1;
-    else if (haystack.includes("cold")) alvo[chave].cold += 1;
+    if (temperatura) alvo[chave][temperatura] += 1;
   };
 
   for (const row of rows) {
-    const termString = (row[TERM_INDEX]?.trim() ?? "").toLowerCase();
-    const utmContentRaw = (row[CONTENT_INDEX]?.trim() ?? "").toLowerCase();
+    const lead = leadDaLinha(row, colunas);
+    const { adId, termo: termString } = lead;
 
     // Story 18.47: conta leads por Ad Name (TODAS as linhas daquele criativo,
     // somando os vários ad_ids). Corrige a contagem que antes usava 1 só ad_id.
@@ -195,21 +140,16 @@ export function contarLeadsDaPlanilha(planilha: Planilha, janelaPedida?: JanelaD
     // Os dados reais mostram que lpX/hot/cold vivem no utm_term (col 7), mas
     // procuramos em ambas as colunas (5 e 7) para robustez.
     // Conta APENAS leads pagos (`ehOrigemPagaDeLead`) — Tx Conv usa esse número.
-    const haystack = `${utmContentRaw} ${termString}`;
-    const pago = isPaidRow(row);
-    const lpMatch = haystack.match(/lp([a-z])/);
-    if (lpMatch && pago) somar(leadsByLp, `lp${lpMatch[1]}`, haystack);
+    const lpMatch = lead.texto.match(/lp([a-z])/);
+    if (lpMatch && lead.pago) somar(leadsByLp, `lp${lpMatch[1]}`, lead.temperatura);
 
-    const utmContent = row[CONTENT_INDEX]?.trim() ?? "";
-    if (!utmContent) continue;
-
-    const adId = utmContentEfetivo(utmContent);
+    if (!lead.temConteudo) continue;
 
     // Story 18.83 (AC4): o lead pago vai para o anúncio dele — a URL sai do
     // anúncio, não da letra do texto. Mesma temperatura do texto (PO-07).
     // Story 18.100 (AC4e, A-6): a linha do Lead Form não sobe a linha de URL de
     // página nenhuma — só aqui; `leads`, `terms`, `leadsByLp` e o total seguem.
-    if (pago && adId && !ehTextoDoLeadForm(haystack)) somar(leadsPagosPorAnuncio, adId, haystack);
+    if (lead.contaNaUrl) somar(leadsPagosPorAnuncio, adId, lead.temperatura);
 
     leads[adId] = (leads[adId] ?? 0) + 1;
 

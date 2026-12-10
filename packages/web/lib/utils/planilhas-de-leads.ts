@@ -35,6 +35,13 @@ import {
   remapearParaLayoutComum,
   type CampoDoLayoutComum,
 } from "@loyola-x/shared/src/layout-comum";
+// Pela raiz, não por subpath: o módulo importa outros do shared (18.103, #1108).
+import {
+  CABECALHOS_DE_AD_NAME,
+  CABECALHOS_DE_CONTEUDO,
+  CAMPOS_DO_PONTO_4,
+  colunaDeDataDaUniao,
+} from "@loyola-x/shared";
 
 type PlanilhaParaOrdenar = Pick<FunnelSpreadsheet, "id" | "createdAt">;
 
@@ -140,29 +147,9 @@ export function unirPlanilhasDeLeads(
 
 // ---- Ponto 4: as abas cruas no layout comum (AC4d) -----------------------
 
-/** Cabeçalhos que a busca de hoje do ponto 4 reconhece (`contagem-de-leads.ts`). */
-const CABECALHOS_DE_CONTEUDO = ["content", "utm_content", "co="] as const;
-const CABECALHOS_DE_TERMO = ["utm_term", "term", "t="] as const;
-const CABECALHOS_DE_ORIGEM = ["source", "utm_source"] as const;
-const CABECALHOS_DE_AD_NAME = ["ad name", "ad_name", "adname", "nome do anúncio", "nome do anuncio"] as const;
-
-/**
- * Os campos do ponto 4, com os nomes canônicos que `contarLeadsDaPlanilha` já
- * reconhece por cabeçalho — assim o contador não muda.
- *
- * - `date`: SÓ pelo mapeamento (C-T0-3). Planilha sem `date` mapeada chega com
- *   a data vazia, mesmo que tenha uma coluna chamada `data`.
- * - conteúdo e termo: mapeamento; senão a busca de hoje, com a reserva 5/7.
- * - origem: mapeamento; senão a busca de hoje (sem reserva, como hoje).
- * - "Ad Name": não tem chave no mapeamento; só a busca de hoje.
- */
-export const CAMPOS_DO_PONTO_4: readonly CampoDoLayoutComum[] = [
-  { campo: "date" },
-  { campo: "utm_content", cabecalhos: CABECALHOS_DE_CONTEUDO, reserva: 5 },
-  { campo: "utm_term", cabecalhos: CABECALHOS_DE_TERMO, reserva: 7 },
-  { campo: "utm_source", cabecalhos: CABECALHOS_DE_ORIGEM },
-  { campo: "ad name", semMapeamento: true, cabecalhos: CABECALHOS_DE_AD_NAME },
-];
+// Story 18.112: os campos do ponto 4 e a coluna de data da união moram no shared
+// (`leads-da-linha-de-lp`), porque a API une as mesmas abas com a mesma regra.
+export { CAMPOS_DO_PONTO_4 };
 
 /**
  * Os campos do mapa ad_id → Ad Name e da coleta de ad_ids para os nomes da
@@ -219,6 +206,5 @@ export function unirAbasCruasDeLeads(
           for (const [coluna, i] of prefixadas) nova[i] = semPrefixoDeId(coluna, nova[i] ?? "");
           return nova;
         });
-  const algumaMapeiaData = abas.some((a) => !!a.columnMapping?.date?.trim());
-  return { headers: unida.headers, rows, colunaDeData: algumaMapeiaData ? "date" : null };
+  return { headers: unida.headers, rows, colunaDeData: colunaDeDataDaUniao(abas.map((a) => a.columnMapping)) };
 }

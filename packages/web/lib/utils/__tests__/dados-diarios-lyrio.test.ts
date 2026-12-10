@@ -467,7 +467,7 @@ describe("QA REL-001 — a Receita total ao centavo UMA vez: card = Total = Σ d
     expect(empates).toBeGreaterThan(1000);
     // o caso existe de verdade: formatar o produto cru (o card antes do fix) erraria em parte deles
     expect(oIntlDivergiria).toBeGreaterThan(0);
-  });
+  }, 60_000); // 3.000 tabelas montadas: no CI passa dos 5 s padrão
 });
 
 describe("QA TEST-001 — a Receita de cada dia com venda (câmbio UMA vez nas parcelas)", () => {
