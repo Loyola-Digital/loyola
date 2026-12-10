@@ -391,6 +391,30 @@ describe("Story 18.111 — o Total conta só as LPs medidas", () => {
       );
     });
 
+    // QA da 18.111, Q6. Mutação: a nota só com taxa maior que zero.
+    it("Total em 0%, com resultado fora da conta: a nota aparece", () => {
+      expect(total([[LP_A, 0], [LP_B, 0], [CHAVE_SEM_LINK, 3]], MISTO)).toEqual({
+        taxa: { valor: 0 },
+        nota: 'Conta 0 de 3 ingressos únicos. Fora da conta: 3 da linha "Sem link resolvido" (não há página para medir).',
+      });
+    });
+
+    // QA da 18.111, Q13. Mutação: só a última LP em outro site conta (`=` no lugar de `+=`).
+    it("duas LPs em outro site: a soma das duas", () => {
+      const outra = `${LP_FORA}-2`;
+      const estado = estadoCom({
+        porPagina: [
+          { lpKey: LP_A, caminho: "/a", visitantes: 100 },
+          { lpKey: LP_FORA, motivo: "fora_do_site", host: "outra.com.br" },
+          { lpKey: outra, motivo: "fora_do_site", host: "outra.com.br" },
+        ],
+      });
+      expect(total([[LP_A, 6], [LP_FORA, 5], [outra, 2]], estado)).toEqual({
+        taxa: { valor: 5 },
+        nota: `Conta 6 de 13 ingressos únicos. Fora da conta: 7 de LPs em outro site (o Plausible do projeto mede só ${SITE}).`,
+      });
+    });
+
     // Mutação M9: a nota aparecer sem nada de fora.
     it("nada de fora, ou linha de fora com resultado 0: sem nota", () => {
       expect(total([[LP_A, 4], [LP_B, 2]], MISTO)).toEqual({ taxa: { valor: 5 } });
