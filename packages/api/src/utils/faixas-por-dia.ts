@@ -37,7 +37,13 @@
  *
  * Função pura: sem banco, sem planilha, sem relógio.
  */
-import { normaliseDate, passaNoRecorteDasCampanhas, type CampanhaDoRecorte } from "@loyola-x/shared";
+import {
+  MOTIVO_PLANILHA_SEM_LEADS,
+  MOTIVO_SEM_PLANILHA_DE_LEADS,
+  normaliseDate,
+  passaNoRecorteDasCampanhas,
+  type CampanhaDoRecorte,
+} from "@loyola-x/shared";
 import { phoneTail } from "./lead-origin.js";
 
 /** Uma resposta da pesquisa, já com a faixa decidida pelo Lead Scoring. */
@@ -230,11 +236,12 @@ export function respostasComFaixa(
 /** De onde veio a lista contra a qual as respostas são casadas (AC8). */
 export type FonteDaLista = "leads" | "compradores";
 
-/** AC1 — etapa (não Paga) sem planilha `leads` e sem planilha vinculada. */
-export const MOTIVO_SEM_PLANILHA_DE_LEADS =
-  "Etapa sem planilha de leads para casar as respostas da pesquisa. Vincule a planilha de leads na aba Planilhas.";
-/** AC1 — planilha lida, mas vazia ou com todas as linhas fora do recorte de campanha. */
-export const MOTIVO_PLANILHA_SEM_LEADS = "A planilha de leads da etapa não tem leads no recorte da etapa.";
+/**
+ * AC1 — etapa (não Paga) sem planilha `leads` e sem planilha vinculada; e planilha
+ * lida, mas vazia ou com todas as linhas fora do recorte de campanha. Os textos
+ * moram no shared desde a 18.112: a tabela de LPs mostra os mesmos.
+ */
+export { MOTIVO_SEM_PLANILHA_DE_LEADS, MOTIVO_PLANILHA_SEM_LEADS };
 /** AC7 — Paga sem planilha de vendas `capture` e sem Kiwify. */
 export const MOTIVO_SEM_FONTE_DE_VENDAS =
   "Etapa sem vendas de ingresso (planilha de vendas ou Kiwify) para casar as respostas da pesquisa.";
