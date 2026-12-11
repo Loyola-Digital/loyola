@@ -92,7 +92,7 @@ Duas variáveis de ambiente:
 | | onde roda | para quem |
 |---|---|---|
 | **stdio** (este pacote) | processo `node` na máquina de quem usa | Claude Code, Claude Desktop, gateway do Inácio |
-| **HTTP** (`POST /api/public/v1/mcp`) | dentro da API, em produção | **conector personalizado do claude.ai**, que só aceita uma URL |
+| **HTTP** (`POST /api/public/v1/mcp-loyola-x`) | dentro da API, em produção | **conector personalizado do claude.ai**, que só aceita uma URL |
 
 A rota HTTP vive em `packages/api/src/routes/public-mcp.ts` e **não redefine tool
 nenhuma**: ela monta este mesmo `registerTools` por requisição e chama as rotas

@@ -24,7 +24,7 @@ const PUBLIC_WRITE_ALLOWLIST = new Set([
   // MCP remoto (Story 53.1): o protocolo Streamable HTTP conversa por POST, e
   // usa DELETE para encerrar. Não é escrita de dado — quem grava são as tools do
   // Planner, e cada uma passa pelo `requireScope` da sua própria rota.
-  "/api/public/v1/mcp",
+  "/api/public/v1/mcp-loyola-x",
 ]);
 
 /**

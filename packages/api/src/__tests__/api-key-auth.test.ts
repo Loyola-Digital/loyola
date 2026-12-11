@@ -60,7 +60,7 @@ async function buildTestApp() {
   );
   // MCP remoto: POST liberado pela allowlist, sem exigir scope no envelope
   // (quem grava são as tools do Planner, cada uma com o seu requireScope).
-  app.post("/api/public/v1/mcp", async (req) => ({ ok: true, scopes: req.apiKey?.scopes ?? null }));
+  app.post("/api/public/v1/mcp-loyola-x", async (req) => ({ ok: true, scopes: req.apiKey?.scopes ?? null }));
   app.get("/api/other", async () => ({ ok: true })); // rota não-pública: middleware ignora
 
   await app.ready();
@@ -162,11 +162,11 @@ describe("apiKeyAuth — validação", () => {
     expect(JSON.parse(res.body).code).toBe("API_KEY_MISSING");
   });
 
-  it("allowlist de escrita: POST /api/public/v1/mcp passa (protocolo é por POST)", async () => {
+  it("allowlist de escrita: POST /api/public/v1/mcp-loyola-x passa (protocolo é por POST)", async () => {
     setKeyRow({ id: "kmcp", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
     const res = await app.inject({
       method: "POST",
-      url: "/api/public/v1/mcp",
+      url: "/api/public/v1/mcp-loyola-x",
       headers: { authorization: `Bearer ${RAW_KEY}` },
       body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
     });
