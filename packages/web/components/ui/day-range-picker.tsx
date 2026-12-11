@@ -13,7 +13,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 
-const PRESETS = [
+// Story 18.113: exportado para a seção Criativos do funil usar os mesmos dias das etapas.
+export const PRESETS = [
   { label: "7 dias", days: 7 },
   { label: "14 dias", days: 14 },
   { label: "30 dias", days: 30 },

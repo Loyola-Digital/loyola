@@ -74,6 +74,8 @@ export default defineConfig({
       "components/funnels/__tests__/lp-performance-table-consolidada-18110.test.tsx",
       // Story 18.112 (AC10) — as faixas da Gratuita, da rota real da API até a célula da seção.
       "components/funnels/__tests__/lp-section-faixas-dos-leads-18112.test.tsx",
+      // Story 18.113 (T7–T9) — a página dos Criativos do funil, da rota real da API até a tabela e a prévia.
+      "components/funnels/__tests__/criativos-do-funil-18113.test.tsx",
     ],
     /**
      * Story 18.80 (gate do @qa) — o fuso do runner é FIXADO no do usuário.
