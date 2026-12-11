@@ -193,6 +193,31 @@ describe("Story 18.113 — os três destaques (AC6)", () => {
     }
   });
 
+  // No CPL, a contagem e o investimento andam juntos (CPL igual ⇒ mais leads = mais gasto).
+  // No ROAS e no % A+B não: aqui cada régua decide sozinha.
+  // Mutação: tirar a contagem do desempate (venceria o de maior investimento).
+  it("(l) no ROAS e no % A+B, a contagem vem antes do investimento", () => {
+    const maisVendas = linha("Zulu", { vendas: 4, faturamento: 200, investimento: 100 });
+    const maisGasto = linha("Alfa", { vendas: 2, faturamento: 300, investimento: 150 });
+    for (const ordem of [[maisVendas, maisGasto], [maisGasto, maisVendas]]) {
+      expect(vencedor(resposta({ linhas: ordem }), "roas").vencedor?.nome).toBe("Zulu");
+    }
+    const maisFaixa = linha("Zulu", { leadsComFaixa: 20, leadsAB: 10, investimento: 10 });
+    const maisGastoAB = linha("Alfa", { leadsComFaixa: 10, leadsAB: 5, investimento: 500 });
+    for (const ordem of [[maisFaixa, maisGastoAB], [maisGastoAB, maisFaixa]]) {
+      expect(vencedor(resposta({ linhas: ordem }), "ab").vencedor?.nome).toBe("Zulu");
+    }
+  });
+
+  // Mutação: tirar o investimento do desempate (venceria o nome em ordem alfabética).
+  it("(l) mesma métrica e mesma contagem: vence o maior investimento, e só depois o nome", () => {
+    const menor = linha("Alfa", { vendas: 2, faturamento: 200, investimento: 100 });
+    const maior = linha("Zulu", { vendas: 2, faturamento: 400, investimento: 200 });
+    for (const ordem of [[menor, maior], [maior, menor]]) {
+      expect(vencedor(resposta({ linhas: ordem }), "roas").vencedor?.nome).toBe("Zulu");
+    }
+  });
+
   it("sem a fonte: ROAS e % A+B dizem o que conectar; sem lista de leads, CPL também", () => {
     const r = resposta({ linhas: [linha("V")], fontes: { temLeadScoring: false, temVendas: false } });
     expect(vencedor(r, "roas").motivo).toBe(MOTIVO_SEM_PLANILHA_DE_VENDAS);
