@@ -87,6 +87,23 @@ Duas variáveis de ambiente:
 | `LOYOLA_API_BASE_URL` | Base da API pública (ex.: `https://api.loyoladigital.com`) |
 | `LOYOLA_API_KEY` | API key — gere em *Configurações → API Keys*, com as permissões do uso (`meta:read` para dados, `planner:write` para o Planner). Revogável |
 
+## Duas formas de conectar
+
+| | onde roda | para quem |
+|---|---|---|
+| **stdio** (este pacote) | processo `node` na máquina de quem usa | Claude Code, Claude Desktop, gateway do Inácio |
+| **HTTP** (`POST /api/public/v1/mcp`) | dentro da API, em produção | **conector personalizado do claude.ai**, que só aceita uma URL |
+
+A rota HTTP vive em `packages/api/src/routes/public-mcp.ts` e **não redefine tool
+nenhuma**: ela monta este mesmo `registerTools` por requisição e chama as rotas
+`/api/public/*` em loopback, repassando a chave. Então scope, revogação e rate
+limit continuam decididos num só lugar — e o roster não pode divergir entre as
+duas pontas, que é o modo de falhar documentado em
+[`docs/guides/mcp-gateway.md`](../../docs/guides/mcp-gateway.md).
+
+Diferença prática: a URL HTTP está sempre na versão da `main` (sobe com o deploy
+da API), enquanto o bundle stdio depende de alguém rebuildar.
+
 ## Rodar
 
 ```bash

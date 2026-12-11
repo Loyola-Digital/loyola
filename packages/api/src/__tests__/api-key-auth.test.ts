@@ -58,6 +58,9 @@ async function buildTestApp() {
     { preHandler: requireScope("planner:read", "planner:write") },
     async () => ({ ok: true }),
   );
+  // MCP remoto: POST liberado pela allowlist, sem exigir scope no envelope
+  // (quem grava são as tools do Planner, cada uma com o seu requireScope).
+  app.post("/api/public/v1/mcp", async (req) => ({ ok: true, scopes: req.apiKey?.scopes ?? null }));
   app.get("/api/other", async () => ({ ok: true })); // rota não-pública: middleware ignora
 
   await app.ready();
@@ -110,6 +113,59 @@ describe("apiKeyAuth — validação", () => {
     });
     expect(res.statusCode).toBe(403);
     expect(JSON.parse(res.body).code).toBe("API_KEY_REVOKED");
+  });
+
+  // O conector personalizado da Claude manda a chave em `Authorization: Bearer`
+  // — é a forma que a tela dele oferece. Sem isso, o MCP remoto só poderia ser
+  // autenticado com a chave na URL.
+  it("aceita a chave em Authorization: Bearer", async () => {
+    setKeyRow({ id: "k1", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/public/plain",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).scopes).toEqual(["meta:read"]);
+  });
+
+  it("X-API-Key tem precedência sobre um Bearer qualquer", async () => {
+    setKeyRow({ id: "k1", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/public/plain",
+      headers: { "x-api-key": RAW_KEY, authorization: "Bearer token_do_clerk_qualquer" },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("Authorization que não é Bearer não vira chave", async () => {
+    setKeyRow({ id: "k1", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/public/plain",
+      headers: { authorization: `Basic ${RAW_KEY}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(JSON.parse(res.body).code).toBe("API_KEY_MISSING");
+  });
+
+  it("o 401 traz o desafio WWW-Authenticate (cliente MCP depende dele)", async () => {
+    setKeyRow({ id: "k1", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
+    const res = await app.inject({ method: "GET", url: "/api/public/plain" });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers["www-authenticate"]).toContain("Bearer");
+  });
+
+  it("allowlist de escrita: POST /api/public/v1/mcp passa (protocolo é por POST)", async () => {
+    setKeyRow({ id: "kmcp", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/public/v1/mcp",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(res.statusCode).toBe(200);
   });
 
   it("405 em método de escrita (read-only) antes mesmo de checar a key", async () => {

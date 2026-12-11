@@ -19,7 +19,13 @@ const PUBLIC_PREFIX = "/api/public/";
 // scope próprio). O guard genérico bloqueia todo POST/PUT/DELETE em /api/public/*;
 // estas rotas são liberadas p/ escrita e protegidas pelo requireScope da própria
 // rota. Compara só o pathname (ignora querystring).
-const PUBLIC_WRITE_ALLOWLIST = new Set(["/api/public/v1/reports"]);
+const PUBLIC_WRITE_ALLOWLIST = new Set([
+  "/api/public/v1/reports",
+  // MCP remoto (Story 53.1): o protocolo Streamable HTTP conversa por POST, e
+  // usa DELETE para encerrar. Não é escrita de dado — quem grava são as tools do
+  // Planner, e cada uma passa pelo `requireScope` da sua própria rota.
+  "/api/public/v1/mcp",
+]);
 
 /**
  * Prefixos inteiros liberados para escrita. O Planner tem rota com parâmetro
@@ -59,6 +65,30 @@ function checkRateLimit(keyId: string, reply: FastifyReply): boolean {
 }
 
 /**
+ * De onde sai a chave da requisição.
+ *
+ * `X-API-Key` é o header de sempre. O `Authorization: Bearer` passou a valer
+ * porque o **conector personalizado da Claude** manda a chave assim — é a forma
+ * que a tela dele oferece. Sem aceitar Bearer, a única saída seria embutir a
+ * chave na URL do conector, e aí ela apareceria em log de proxy e no histórico
+ * de quem compartilhasse o link.
+ *
+ * A rota do MCP remoto também usa esta função: ela precisa do valor BRUTO da
+ * chave para repassar nas chamadas em loopback, e `request.apiKey` só guarda id
+ * e scopes.
+ */
+export function chaveDaRequisicao(request: FastifyRequest): string | undefined {
+  const bruto = request.headers["x-api-key"];
+  const doHeaderProprio = Array.isArray(bruto) ? bruto[0] : bruto;
+  if (doHeaderProprio) return doHeaderProprio;
+
+  const auth = request.headers.authorization;
+  if (auth && auth.startsWith("Bearer ")) return auth.slice(7).trim() || undefined;
+
+  return undefined;
+}
+
+/**
  * preHandler de scope para rotas públicas (usado pela Story 36.3).
  * Ex.: `{ preHandler: requireScope("meta:read") }` na definição da rota.
  *
@@ -88,10 +118,14 @@ export default fp(async function apiKeyAuthPlugin(fastify) {
       return reply.code(405).send({ error: "Método não permitido (API read-only)" });
     }
 
-    const rawHeader = request.headers["x-api-key"];
-    const provided = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    const provided = chaveDaRequisicao(request);
     if (!provided) {
-      return reply.code(401).send({ error: "API key ausente", code: "API_KEY_MISSING" });
+      // `WWW-Authenticate` é o que faz um cliente MCP entender que a URL existe
+      // mas pede credencial, em vez de tratar o 401 como endereço errado.
+      return reply
+        .code(401)
+        .header("WWW-Authenticate", 'Bearer realm="loyola-x"')
+        .send({ error: "API key ausente", code: "API_KEY_MISSING" });
     }
 
     const incomingHash = hashApiKey(provided);

@@ -474,6 +474,8 @@ Estes dados existem no Loyola X mas ainda não foram expostos (em construção).
 
 O pacote `@loyola-x/mcp` (em `packages/mcp`) expõe esta API como tools MCP via stdio. Config por env: `LOYOLA_API_BASE_URL`, `LOYOLA_API_KEY`.
 
+**MCP remoto (HTTP):** as mesmas tools também atendem em `POST https://api.loyoladigital.com/api/public/v1/mcp` (Streamable HTTP, sem sessão) — é a URL para conector personalizado do claude.ai, que não roda processo local. Autentica por `X-API-Key` **ou** `Authorization: Bearer <chave>`; sem chave responde `401` com `WWW-Authenticate: Bearer`. Cada tool call gasta 2 do rate limit (o envelope + a rota pública chamada em loopback). As tools, scopes e respostas são idênticas às do stdio: a rota reusa o mesmo `registerTools`.
+
 Tools (mapeiam 1:1 nos endpoints):
 - `list_projects` → GET /api/public/v1/projects
 - `list_funnels(projectId)` → GET /api/public/v1/projects/{projectId}/funnels
