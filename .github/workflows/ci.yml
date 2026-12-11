@@ -47,6 +47,12 @@ jobs:
       # typecheck acusa export inexistente em código que está correto.
       - run: pnpm --filter=@loyola-x/shared build
 
+      # Mesma razão, para o MCP remoto (Story 53.1): a api importa
+      # @loyola-x/mcp/tools, cujo `exports` aponta para os .d.ts de dist/. Sem
+      # este build o typecheck acusa "Cannot find module" em código correto —
+      # foi o que derrubou o CI da PR #1123.
+      - run: pnpm --filter=@loyola-x/mcp build
+
       - name: ${{ matrix.tarefa }}
         # `test` não bloqueia por enquanto: a suíte da API já entra aqui com 13
         # falhas anteriores a este workflow (instagram, projects, schema). Um CI
