@@ -76,6 +76,8 @@ export default defineConfig({
       "components/funnels/__tests__/lp-section-faixas-dos-leads-18112.test.tsx",
       // Story 18.113 (T7–T9) — a página dos Criativos do funil, da rota real da API até a tabela e a prévia.
       "components/funnels/__tests__/criativos-do-funil-18113.test.tsx",
+      // Story 18.114 (AC3, AC6, AC7) — a aba "Criativos" em Dados: o painel num TabsContent real, da rota real até a tela.
+      "components/funnels/__tests__/aba-dos-criativos-18114.test.tsx",
     ],
     /**
      * Story 18.80 (gate do @qa) — o fuso do runner é FIXADO no do usuário.
