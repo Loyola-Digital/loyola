@@ -150,11 +150,16 @@ describe("apiKeyAuth — validação", () => {
     expect(JSON.parse(res.body).code).toBe("API_KEY_MISSING");
   });
 
-  it("o 401 traz o desafio WWW-Authenticate (cliente MCP depende dele)", async () => {
+  // Regressão com nome e data: o `WWW-Authenticate: Bearer` parece o certo num
+  // 401 e foi adicionado aqui em 11/12/2026 — quebrou o conector da Claude, que
+  // leu o desafio como OAuth e tentou se registrar em `POST /register` (404).
+  // Se alguém "consertar" o 401 recolocando o header, este teste cai.
+  it("o 401 NÃO manda WWW-Authenticate (senão o cliente MCP tenta OAuth)", async () => {
     setKeyRow({ id: "k1", keyHash: KEY_HASH, scopes: ["meta:read"], revokedAt: null });
     const res = await app.inject({ method: "GET", url: "/api/public/plain" });
     expect(res.statusCode).toBe(401);
-    expect(res.headers["www-authenticate"]).toContain("Bearer");
+    expect(res.headers["www-authenticate"]).toBeUndefined();
+    expect(JSON.parse(res.body).code).toBe("API_KEY_MISSING");
   });
 
   it("allowlist de escrita: POST /api/public/v1/mcp passa (protocolo é por POST)", async () => {

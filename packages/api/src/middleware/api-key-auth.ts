@@ -120,12 +120,17 @@ export default fp(async function apiKeyAuthPlugin(fastify) {
 
     const provided = chaveDaRequisicao(request);
     if (!provided) {
-      // `WWW-Authenticate` é o que faz um cliente MCP entender que a URL existe
-      // mas pede credencial, em vez de tratar o 401 como endereço errado.
-      return reply
-        .code(401)
-        .header("WWW-Authenticate", 'Bearer realm="loyola-x"')
-        .send({ error: "API key ausente", code: "API_KEY_MISSING" });
+      // ⚠️ NÃO mandar `WWW-Authenticate: Bearer` aqui. Parece a coisa certa a
+      // fazer num 401, e é exatamente o que quebra o conector da Claude: o
+      // cliente lê o desafio como "este servidor fala OAuth", sai atrás de
+      // `/.well-known/oauth-protected-resource` e `/.well-known/
+      // oauth-authorization-server`, leva 404 nos dois, tenta registrar-se em
+      // `POST /register`, leva 404 de novo e falha com "não foi possível fazer
+      // o registro no serviço de login". Medido nos logs em 11/12/2026.
+      //
+      // Sem o desafio, a discovery de OAuth nem começa e a chave vai no header,
+      // que é como esta API sempre autenticou.
+      return reply.code(401).send({ error: "API key ausente", code: "API_KEY_MISSING" });
     }
 
     const incomingHash = hashApiKey(provided);

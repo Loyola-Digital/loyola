@@ -194,7 +194,10 @@ describe("MCP remoto por HTTP", () => {
     expect(chave).toBe("lyx_via_bearer");
   });
 
-  it("sem chave nenhuma, devolve 401 com o desafio de autenticação", async () => {
+  // O 401 é seco de propósito: com `WWW-Authenticate: Bearer`, o conector da
+  // Claude entende que há OAuth, procura `/.well-known/oauth-*`, não acha,
+  // tenta `POST /register` e falha no registro (medido em 11/12/2026).
+  it("sem chave devolve 401 seco, sem desafio que acione OAuth", async () => {
     const url = await subirServidor();
     const res = await fetch(url, {
       method: "POST",
@@ -202,6 +205,6 @@ describe("MCP remoto por HTTP", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toContain("Bearer");
+    expect(res.headers.get("www-authenticate")).toBeNull();
   });
 });
