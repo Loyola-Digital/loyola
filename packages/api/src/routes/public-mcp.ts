@@ -30,7 +30,7 @@ import { LoyolaClient } from "@loyola-x/mcp/client";
 import { registerTools } from "@loyola-x/mcp/tools";
 import { chaveDaRequisicao } from "../middleware/api-key-auth.js";
 
-export const ROTA_DO_MCP = "/api/public/v1/mcp";
+export const ROTA_DO_MCP = "/api/public/v1/mcp-loyola-x";
 
 /** Nome e versão anunciados no handshake — os mesmos do servidor stdio. */
 const SERVIDOR = { name: "loyola-x", version: "0.1.0" };
