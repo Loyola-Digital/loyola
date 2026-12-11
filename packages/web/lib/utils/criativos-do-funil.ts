@@ -234,7 +234,9 @@ export function textosDaMetodologia(r: CriativosDoFunilResposta): string[] {
     "Na Captação Paga, a pessoa é o comprador do ingresso, e vale o primeiro ingresso dela (o \"Ing. Únicos\" da etapa fica com o mais recente).",
     `Entram as vendas do ingresso e do produto principal. Da Kiwify, só a venda paga: o reembolso sai. A planilha de vendas é lida sem coluna de status, então um reembolso que estiver nela conta como venda. ${
       semEmail > 0
-        ? `${fmtInteiro(semEmail)} ${semEmail === 1 ? "venda sem e-mail ficou" : "vendas sem e-mail ficaram"} fora no período.`
+        ? // Q6 do @po: o `semEmail` da Kiwify não segue a janela e pode contar a mesma
+          // venda em duas etapas, então o número é um teto, não uma contagem exata.
+          `Até ${fmtInteiro(semEmail)} ${semEmail === 1 ? "venda sem e-mail ficou" : "vendas sem e-mail ficaram"} fora no período.`
         : "Nenhuma venda sem e-mail ficou fora no período."
     }`,
     outras > 0
