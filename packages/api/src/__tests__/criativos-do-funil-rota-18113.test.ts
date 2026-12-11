@@ -154,9 +154,10 @@ function prepararFunil() {
     { id: F_PERPETUO, projectId: P, name: "Perpétuo", type: "perpetual", campaigns: [camp("c-grat")] },
   ];
   banco.funnel_stages = [
-    // Fora de ordem de propósito: a ordem é a da grade (`sortOrder`).
-    { id: CARRINHO, funnelId: F, name: "Carrinho", stageType: "sales", campaigns: [camp("c-carr")], sortOrder: 2, createdAt: "2025-10-03" },
-    { id: GRATUITA, funnelId: F, name: "Gratuita", stageType: "free", campaigns: [camp("c-grat")], sortOrder: 0, createdAt: "2025-10-01" },
+    // Fora de ordem de propósito: a ordem é a da grade (`sortOrder`), e a de criação
+    // (`createdAt`) é outra — Carrinho, Paga, Gratuita (TEST-004 do gate).
+    { id: CARRINHO, funnelId: F, name: "Carrinho", stageType: "sales", campaigns: [camp("c-carr")], sortOrder: 2, createdAt: "2025-10-01" },
+    { id: GRATUITA, funnelId: F, name: "Gratuita", stageType: "free", campaigns: [camp("c-grat")], sortOrder: 0, createdAt: "2025-10-03" },
     // A Paga também tem a c-grat: a campanha conta uma vez (AC13 g).
     { id: PAGA, funnelId: F, name: "Paga", stageType: "paid", campaigns: [camp("c-paga"), camp("c-grat")], sortOrder: 1, createdAt: "2025-10-02" },
   ];
@@ -498,6 +499,74 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
     expect(r.total.leads).toBe(2);
   });
 
+  // REL-001 do gate. `days=91` começa em 01/09, o mesmo primeiro dia com gasto do
+  // "Lançamento inteiro". Mutação: tirar o preset (ou o `days`) da chave do cache.
+  it("REL-001: 'Lançamento inteiro' e 91 dias com o mesmo início não dividem o cache — cada um ecoa o seu preset", async () => {
+    const dias = await corpo("days=91");
+    expect(dias.janela).toEqual({ preset: "dias", days: 91, inicio: "2025-09-01", fim: "2025-11-30" });
+    const lanc = await corpo("periodo=lancamento");
+    expect(lanc.janela).toEqual({ preset: "lancamento", days: null, inicio: "2025-09-01", fim: "2025-11-30" });
+    expect(lanc._cache.hit).toBe(false);
+    // Os mesmos números: a janela é a mesma.
+    expect(lanc.total).toEqual(dias.total);
+    // E de novo, agora do cache: cada um com o seu.
+    expect((await corpo("days=91")).janela.preset).toBe("dias");
+    expect((await corpo("periodo=lancamento")).janela.preset).toBe("lancamento");
+    expect(banco.public_metrics_cache.map((c) => c.key).sort()).toEqual([
+      `${F}:dias:91:2025-09-01:2025-11-30:v3`,
+      `${F}:lancamento:-:2025-09-01:2025-11-30:v3`,
+    ]);
+  });
+
+  it("REL-001: na ordem inversa, e com os dois pedidos ao mesmo tempo (a conta em andamento também é por preset)", async () => {
+    expect((await corpo("periodo=lancamento")).janela.preset).toBe("lancamento");
+    expect((await corpo("days=91")).janela).toMatchObject({ preset: "dias", days: 91 });
+    // Barreira: a leitura dos leads demora, e o segundo pedido chega com a primeira conta
+    // ainda em andamento. Mutação: a conta em andamento por uma chave sem o preset.
+    banco.public_metrics_cache = [];
+    atrasar.set("leads-g", 150);
+    lidas.length = 0;
+    const [a, b] = await Promise.all([pedir("days=91"), pedir("periodo=lancamento")]);
+    atrasar.clear();
+    expect(a.json().janela.preset).toBe("dias");
+    expect(b.json().janela.preset).toBe("lancamento");
+    // As duas contas rodaram (cada uma leu os leads).
+    expect(lidas.filter((id) => id === "leads-g")).toHaveLength(2);
+  });
+
+  // TEST-002 do gate. Mutação: tirar o prefixo da fonte da chave de retry da linha sem
+  // transação — `row|0` das duas planilhas colide e a segunda venda some calada.
+  it("duas planilhas de vendas sem coluna de transação: a linha 0 de cada uma conta", async () => {
+    const semTx = { email: "Email", valorBruto: "Bruto", productName: "Produto", dataVenda: "Data", utm_content: "co" };
+    banco.stage_sales_spreadsheets[2].columnMapping = semTx;
+    banco.stage_sales_spreadsheets.push({ ...planilhaDeVenda("vendas-carr-2", CARRINHO, "main_product"), columnMapping: semTx });
+    planilhas.set("vendas-carr-2", { headers: CAB_VENDA, rows: [["bia@exemplo.test", "300,00", "", "Mentoria", "27/11/2025", R]] });
+    const r = await corpo();
+    // Dora (ingresso pela bio) e Bia (lead pago sem anúncio, comprou na 2ª planilha).
+    expect(r.naoIdentificado).toMatchObject({ vendas: 2, faturamento: 347 });
+    expect(r.total.vendas).toBe(4);
+  });
+
+  // TEST-004 do gate (Q5). Mutação: ordenar as etapas por `createdAt` (a Paga, criada
+  // antes da Gratuita, passaria na frente no mesmo dia e levaria a Ana para a Imagem 7).
+  it("mesmo dia em duas etapas: vale a ordem da grade (sortOrder), e não a de criação", async () => {
+    planilhas.get("leads-g")!.rows[0][0] = "09/11/2025"; // o lead da Ana no dia do ingresso dela
+    const r = await corpo();
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Vídeo 3")).toMatchObject({ leads: 3, vendas: 2 });
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Imagem 7")).toMatchObject({ leads: 0, vendas: 0 });
+  });
+
+  // TEST-004 do gate (Q1). Mutação: tratar qualquer linha de venda da Paga como ingresso
+  // (sem olhar o `subtype`) — a Eva viraria cadastro do Vídeo 3.
+  it("venda de produto principal ligada à Paga não é ingresso: não vira cadastro", async () => {
+    banco.stage_sales_spreadsheets.push(planilhaDeVenda("vendas-paga-mp", PAGA, "main_product"));
+    planilhas.set("vendas-paga-mp", { headers: CAB_VENDA, rows: [["eva@exemplo.test", "500,00", "m1", "Curso", "15/11/2025", X]] });
+    const r = await corpo();
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Vídeo 3")).toMatchObject({ leads: 3 });
+    expect(r.total.leads).toBe(4);
+    expect(r.naoIdentificado).toMatchObject({ leads: 1, vendas: 2, faturamento: 547 });
+  });
+
   // Mutação (A-3): seguir com leads parciais quando uma planilha falha.
   it("planilha de vendas que falha sem cache → 503 falha_leitura com a etapa", async () => {
     falhar.add("vendas-carr");
@@ -541,7 +610,7 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
     await corpo();
     expect(banco.public_metrics_cache).toHaveLength(1);
     const [guardado] = banco.public_metrics_cache;
-    expect(guardado).toMatchObject({ projectId: P, scope: CRIATIVOS_DO_FUNIL_SCOPE, key: `${F}:2025-11-01:2025-11-30:v2` });
+    expect(guardado).toMatchObject({ projectId: P, scope: CRIATIVOS_DO_FUNIL_SCOPE, key: `${F}:dias:30:2025-11-01:2025-11-30:v3` });
     expect(guardado.payload).not.toHaveProperty("_cache");
     lidas.length = 0;
     const hit = await corpo();
@@ -617,7 +686,7 @@ describe("Story 18.113 — fio (registro, invalidação, A-1)", () => {
     const { sql, params } = db.delete(schema.publicMetricsCache).where(condicaoDoCacheDoFunil(P, F)).toSQL();
     expect(sql).toMatch(/"project_id" = \$1 and "public_metrics_cache"\."scope" = \$2 and "public_metrics_cache"\."key" like \$3/);
     expect(params).toEqual([P, CRIATIVOS_DO_FUNIL_SCOPE, `${F}:%`]);
-    expect(chaveDoCacheCriativosDoFunil(F, "2025-11-01", "2025-11-30").startsWith(`${F}:`)).toBe(true);
+    expect(chaveDoCacheCriativosDoFunil(F, { preset: "dias", days: 30, inicio: "2025-11-01", fim: "2025-11-30" }).startsWith(`${F}:`)).toBe(true);
   });
 
   // A-1/A-2: só banco, nunca a Meta ao vivo.

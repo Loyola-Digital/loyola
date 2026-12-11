@@ -258,7 +258,8 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
     if (!inicio) return respostaVazia(janela, null, "sem_gasto", metaAtualizadoEm);
 
     // ── Cache (a janela já resolvida entra na chave) ──────────
-    const chave = chaveDoCacheCriativosDoFunil(funnelId, inicio, hoje);
+    // REL-001: o preset e o `days` entram na chave — e, com ela, na conta em andamento.
+    const chave = chaveDoCacheCriativosDoFunil(funnelId, { preset, days, inicio, fim: hoje });
     let vencido: { payload: unknown; computedAt: Date } | null = null;
     const [guardado] = await fastify.db
       .select({ payload: publicMetricsCache.payload, computedAt: publicMetricsCache.computedAt })

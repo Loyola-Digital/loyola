@@ -225,6 +225,42 @@ describe("Story 18.113 — a página, da rota real até a tela", () => {
     expect(nao.querySelector('[data-coluna="investimento"]')!.textContent).toBe("—");
   });
 
+  // TEST-005 do gate. Mutações: a seção passa `null` como motivo das faixas à tabela;
+  // o Total ignora o motivo. Nos dois, "Leads com faixa" mostraria 0, e não "—".
+  it("sem Lead Scoring: as colunas de faixa ficam em '—' com o motivo, nas linhas, no não identificado e no Total", async () => {
+    pagina();
+    await screen.findByText(/Últimos 30 dias/);
+    for (const tipo of ["criativo", "nao-identificado", "total"]) {
+      const tr = document.querySelector(`[data-linha="${tipo}"]`)!;
+      for (const coluna of ["leadsComFaixa", "pctAB"]) {
+        const celula = tr.querySelector(`[data-coluna="${coluna}"] span`) as HTMLElement;
+        expect(celula.textContent).toBe("—");
+        expect(celula.title).toMatch(/^Conecte a pesquisa na aba Lead Scoring/);
+      }
+    }
+  });
+
+  it("pesquisa que falha: o aviso com a etapa, e '—' na coluna e no Total", async () => {
+    banco.stage_lead_scoring_schemas = [
+      {
+        stageId: GRATUITA,
+        surveyId: SURVEY,
+        tallyFormId: null,
+        schemaJson: {
+          bands: ["A", "B", "C", "D"].map((id) => ({ id, range: { min: 0, max: 0 }, recommended_action: "" })),
+          precomputed_band_column: "faixa",
+        },
+      },
+    ];
+    pagina(); // a aba "pesq" não existe: a leitura da pesquisa falha
+    await screen.findByText("A pesquisa destas etapas não pôde ser lida, e as faixas ficam em branco: Gratuita.");
+    const total = document.querySelector('[data-linha="total"] [data-coluna="leadsComFaixa"] span') as HTMLElement;
+    expect(total.textContent).toBe("—");
+    expect(total.title).toMatch(/Gratuita não pôde ser lida/);
+    // As outras colunas seguem com número.
+    expect(document.querySelector('[data-linha="total"] [data-coluna="leads"]')!.textContent).toBe("12");
+  });
+
   // Mutação: aceitar a resposta sem conferir o eco (a API antiga ignora `periodo=lancamento`).
   it("(t) a API que ignora o 'Lançamento inteiro' e responde 30 dias → '—' na seção, com as duas janelas", async () => {
     apiClient.mockImplementation((c: string) => pelaRotaReal(c.replace("periodo=lancamento", "days=30")));
@@ -266,6 +302,34 @@ describe("Story 18.113 — a página, da rota real até a tela", () => {
     apiClient.mockRejectedValue(erro(404, "Not Found"));
     pagina();
     await screen.findByText(/A API ainda não tem as rotas de criativos do funil/);
+  });
+});
+
+describe("Story 18.113 — REL-001: 'Lançamento inteiro' no dia 30 do lançamento", () => {
+  // Em 09/12, os 30 dias começam em 10/11 — o primeiro dia com gasto da fixture. As duas
+  // janelas têm as mesmas datas. Mutação: tirar o preset (ou o `days`) da chave do cache
+  // da API — um serve o eco do outro, e a tela põe a seção em "—".
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2025-12-09T15:00:00Z"));
+  });
+
+  it("30 dias e depois 'Lançamento inteiro': cada um com o seu eco e com número", async () => {
+    pagina();
+    await screen.findByText("BBE Dez/26 · Meta Ads · Últimos 30 dias (10/11 a 09/12)");
+    fireEvent.click(screen.getByRole("button", { name: "Lançamento inteiro" }));
+    await screen.findByText("BBE Dez/26 · Meta Ads · Lançamento inteiro (10/11/25 a 09/12/25)");
+    expect(screen.getByRole("region", { name: "Menor custo por lead" })).toBeTruthy();
+    expect(screen.queryByText(/A tela pediu/)).toBeNull();
+  });
+
+  it("'Lançamento inteiro' calculado antes (cache da API) e depois a página em 30 dias", async () => {
+    const antes = await pelaRotaReal(`/api/projects/${P}/funnels/${F}/criativos?periodo=lancamento`);
+    expect(antes.janela).toMatchObject({ preset: "lancamento", inicio: "2025-11-10" });
+    pagina();
+    await screen.findByText("BBE Dez/26 · Meta Ads · Últimos 30 dias (10/11 a 09/12)");
+    expect(screen.getByRole("region", { name: "Menor custo por lead" })).toBeTruthy();
+    expect(screen.queryByText(/A tela pediu/)).toBeNull();
   });
 });
 

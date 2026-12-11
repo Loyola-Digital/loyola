@@ -330,6 +330,103 @@ describe("Story 18.113 — contarCriativosDoFunil", () => {
     expect(r.naoIdentificado.leads).toBe(0);
   });
 
+  // TEST-001 do gate. Mutações: a venda vai para o primeiro cadastro mesmo não
+  // identificado (→ "não identificado"); a faixa sai da etapa do primeiro cadastro
+  // bruto, e não do identificado (→ A, e não D).
+  it("(i) a venda e a faixa de quem tem cadastro identificado também ficam nele", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [
+          lead(GRATUITA, "2025-11-01", { email: "ana@exemplo.test" }, "bio"),
+          lead(PAGA, "2025-11-04", { email: "ana@exemplo.test" }, Y),
+        ],
+        vendas: [venda(CARRINHO, "2025-11-20", "ana@exemplo.test", 997, R)],
+        pesquisas: [
+          { etapaId: GRATUITA.id, ordemDaEtapa: 0, respostas: [{ email: "ana@exemplo.test", telefone: "", faixa: "A" }] },
+          { etapaId: PAGA.id, ordemDaEtapa: 1, respostas: [{ email: "ana@exemplo.test", telefone: "", faixa: "D" }] },
+        ],
+      }),
+    );
+    expect(linha(r, "Imagem 7")).toMatchObject({ leads: 1, leadsComFaixa: 1, leadsAB: 0, vendas: 1, faturamento: 997 });
+    expect(r.naoIdentificado).toMatchObject({ leads: 0, leadsComFaixa: 0, vendas: 0, faturamento: 0 });
+  });
+
+  // TEST-004 do gate (Q14). Mutação: inverter a ordem da planilha no desempate.
+  it("(a) mesmo dia e mesma etapa: vale a ordem da planilha (a linha de cima)", () => {
+    const base = { etapaId: GRATUITA.id, ordemDaEtapa: 0, dia: "2025-11-02", email: "ana@exemplo.test", telefone: "" };
+    // Entram fora de ordem de propósito: a linha 7 (X) antes da linha 3 (Y).
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [
+          { ...base, ordemNaEtapa: 7, conteudo: X },
+          { ...base, ordemNaEtapa: 3, conteudo: Y },
+        ],
+      }),
+    );
+    expect(linha(r, "Imagem 7")?.leads).toBe(1);
+    expect(linha(r, "Vídeo 3")?.leads).toBe(0);
+  });
+
+  // TEST-004 do gate (Q9). Mutação: o cadastro sem data vai para o começo.
+  it("cadastro sem data (planilha sem coluna de data) perde para o que tem data", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [
+          lead(GRATUITA, null, { email: "ana@exemplo.test" }, X),
+          lead(GRATUITA, "2025-11-20", { email: "ana@exemplo.test" }, Y),
+        ],
+      }),
+    );
+    expect(linha(r, "Imagem 7")?.leads).toBe(1);
+    expect(linha(r, "Vídeo 3")?.leads).toBe(0);
+  });
+
+  // TEST-004 do gate (Q4). Mutação: a pessoa fica só com o telefone do primeiro
+  // cadastro — a resposta casada só pelo telefone some.
+  it("o telefone de um cadastro posterior entra na pessoa e casa a faixa", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [
+          lead(GRATUITA, "2025-11-02", { email: "ana@exemplo.test" }, X),
+          lead(GRATUITA, "2025-11-05", { email: "ana@exemplo.test", telefone: "11 98888-7777" }, X),
+        ],
+        pesquisas: [{ etapaId: GRATUITA.id, ordemDaEtapa: 0, respostas: [{ email: "", telefone: "11988887777", faixa: "A" }] }],
+      }),
+    );
+    expect(linha(r, "Vídeo 3")).toMatchObject({ leads: 1, leadsComFaixa: 1, leadsAB: 1 });
+  });
+
+  // TEST-004 do gate (Q12, na conta). Mutação: não ordenar as pesquisas pela etapa —
+  // as respostas chegam fora de ordem e a do Carrinho viria primeiro.
+  it("faixa sem resposta na etapa do cadastro: a primeira das outras pela ordem da grade, e não pela de chegada", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [lead(GRATUITA, "2025-11-02", { email: "ana@exemplo.test" }, X)],
+        pesquisas: [
+          { etapaId: CARRINHO.id, ordemDaEtapa: 2, respostas: [{ email: "ana@exemplo.test", telefone: "", faixa: "D" }] },
+          { etapaId: PAGA.id, ordemDaEtapa: 1, respostas: [{ email: "ana@exemplo.test", telefone: "", faixa: "B" }] },
+        ],
+      }),
+    );
+    expect(linha(r, "Vídeo 3")).toMatchObject({ leadsComFaixa: 1, leadsAB: 1 });
+  });
+
+  // TEST-003 do gate. Mutação: deixar entrar a venda de R$ 0 (`v.valor < 0`).
+  it("comprador só com venda de R$ 0 não aparece em Vendas", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [lead(GRATUITA, "2025-11-02", { email: "ana@exemplo.test" }, X)],
+        vendas: [
+          venda(CARRINHO, "2025-11-20", "ana@exemplo.test", 0, X),
+          venda(CARRINHO, "2025-11-20", "zeca@exemplo.test", 0, X),
+        ],
+      }),
+    );
+    expect(linha(r, "Vídeo 3")).toMatchObject({ vendas: 0, faturamento: 0 });
+    expect(r.naoIdentificado.vendas).toBe(0);
+    expect(r.total.vendas).toBe(0);
+  });
+
   // Mutação: pôr e-mail ou telefone na saída.
   it("(j) nenhum dado pessoal na saída", () => {
     const r = contarCriativosDoFunil(
