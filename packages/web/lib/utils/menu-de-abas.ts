@@ -23,6 +23,7 @@ import {
   FileSpreadsheet,
   FlaskConical,
   GitBranch,
+  Images,
   Link2,
   Mail,
   MessageCircle,
@@ -34,6 +35,7 @@ import {
   Youtube,
   type LucideIcon,
 } from "lucide-react";
+import { mostraCartaoDosCriativos } from "./criativos-do-funil";
 
 // ─────────────────────────────────────────────────────────────
 // Tipos
@@ -73,6 +75,12 @@ export type ContextoDeAbas = {
   ehCaptacaoPagaStage: boolean;
   /** Resultado de `classificarFamilia(stage.stageType)` — `null` = fora da aba. */
   familiaCadeiaCac: "paga" | "gratuita" | null;
+  /**
+   * Story 18.114 — o papel de quem abre a etapa (`useUserRole`): `null`
+   * enquanto carrega. Decide a aba "Criativos" pela MESMA regra do cartão da
+   * 18.113 (`mostraCartaoDosCriativos`): o convidado não a vê.
+   */
+  papel: string | null;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -148,6 +156,19 @@ const ABAS_DE_DADOS: ItemDeAba[] = [
   { value: "nps", label: "NPS", icon: Star, iconClassName: "text-yellow-500" },
 ];
 
+/**
+ * Story 18.114 — a seção "Criativos do funil" (18.113) dentro de Dados. Só no
+ * lançamento e nunca para o convidado (`mostraCartaoDosCriativos`). Mostra o
+ * funil inteiro, não a etapa aberta (decisão 1). Ícone e cor do cartão e da
+ * página da 18.113.
+ */
+const CRIATIVOS: ItemDeAba = {
+  value: "criativos",
+  label: "Criativos",
+  icon: Images,
+  iconClassName: "text-emerald-600",
+};
+
 const CADEIA_CAC: ItemDeAba = {
   value: "cadeia-cac",
   label: "Cadeia de CAC",
@@ -197,8 +218,16 @@ export function montarMenuDeAbas(ctx: ContextoDeAbas): GrupoDeAbas[] {
   // ⛔ Não mutar `ABAS_DE_DADOS` — é `const` de módulo. `unshift` ali vazaria a
   // aba para lançamento; dentro desta função, acumularia duplicatas a cada
   // chamada. Espalhar é o único caminho correto.
+  //
+  // Story 18.114 — no lançamento, quem abre em primeiro é a aba "Criativos",
+  // pelo mesmo motivo (análise antes das fontes): clicar em Dados abre nela.
+  // Perpétuo e lançamento são exclusivos, então as duas nunca disputam o topo.
   const filhosDeDados: ItemDeAba[] =
-    ctx.funnelType === "perpetual" ? [ANALISE_MVP, ...ABAS_DE_DADOS] : ABAS_DE_DADOS;
+    ctx.funnelType === "perpetual"
+      ? [ANALISE_MVP, ...ABAS_DE_DADOS]
+      : mostraCartaoDosCriativos(ctx.funnelType, ctx.papel)
+        ? [CRIATIVOS, ...ABAS_DE_DADOS]
+        : ABAS_DE_DADOS;
 
   // Story 44.9 — família `null` (lyrio/comercial/debriefing) não ganha aba
   // vazia: não ganha aba. O Panorama vive no mesmo escopo, então o grupo
