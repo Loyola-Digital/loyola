@@ -1,0 +1,118 @@
+schema: 1
+story: '18.114'
+story_title: 'Aba "Criativos" dentro de Dados, na página da etapa'
+gate: PASS
+status_reason: >-
+  Gate de d965cbe1..e4f70593 sobre origin/main 146f070b. AC1 a AC7 atendidas no código e com teste. A regra da aba mora só em
+  `montarMenuDeAbas`, que reusa `mostraCartaoDosCriativos` da 18.113. A página da 18.113 renderiza o mesmo texto e as mesmas
+  folhas antes e depois da extração, em 5 cenários. 8 mutantes do QA: 6 caem e 2 sobrevivem. Os 2 que sobrevivem estão em
+  props da página da 18.113 que os testes dela nunca exercitaram (TEST-001, low, já existia antes). Gates e build limpos.
+  Falta a conferência visual.
+reviewer: 'Quinn'
+updated: '2026-12-11T23:22:21Z'
+pr: null
+branch: 'feat/18.114-aba-criativos-em-dados (base origin/main 146f070b)'
+commits: ['d965cbe1', '60cf212d', '5f691be9', 'c5d032ad', '6bb4aca4', 'e4f70593']
+coderabbit_status: 'SKIPPED (CLI não disponível nesta máquina macOS)'
+
+checks:
+  code_review: >-
+    PASS. `ContextoDeAbas.papel` (`menu-de-abas.ts:83`) e o ramo `[CRIATIVOS, ...ABAS_DE_DADOS]` (`:226-230`) espalham o
+    array sem mutar o const do módulo. A regra é `mostraCartaoDosCriativos` da 18.113, sem cópia. O ramo do perpétuo vem
+    primeiro, então a Análise MVP não muda. Na etapa, `useUserRole()` (`stages/[stageId]/page.tsx:127`) vem antes do
+    primeiro `return` condicional (`:154`). Depois do `:296` não há hook. O `TabsContent` só monta com
+    `grupoDaAba(menuDeAbas, "criativos") !== null` (`:854`) e não usa `forceMount`. Nenhuma outra aba mudou: o diff da
+    página tem 19 linhas e todas são da aba nova.
+  unit_tests: >-
+    PASS. Web: 3115/3115 em 206 arquivos, com --testTimeout=60000. Os testes novos cobrem o menu (a)–(e) e o papel `null`. O
+    painel roda num `TabsContent` real sobre a rota REAL da API (`inject`). O fio da etapa é conferido lendo o arquivo.
+  acceptance_criteria: >-
+    PASS. AC1: lançamento → Dados começa em `criativos` e o clique em Dados abre a aba (`stage-tabs-nav.tsx:101` usa
+    `abaPadraoDoGrupo`). No perpétuo a Análise MVP segue em primeiro, e o mobile fica sem a aba. AC2: o convidado e o papel
+    `null` ficam sem a aba. Sem a aba, o `TabsContent` não monta e nenhum pedido sai. AC3: contexto, frescor, seletor, seção e
+    link. AC4: um componente só, e a página fica igual (veja `verified_by_qa`). AC5: `?tab=criativos` resolve no lançamento e
+    cai no default no perpétuo e no convidado. AC6: o pedido só sai com a aba ativa. AC7: todos os testes pedidos existem. "Em
+    qualquer etapa" vale para as etapas com menu (Q1 do @po).
+  no_regressions: >-
+    PASS. Três expectativas antigas mudaram em `menu-de-abas.test.ts`, e as três são o que a AC1 pede: o topo de Dados no
+    lançamento passou de `surveys` para `criativos`. Cada uma ganhou o caso do convidado, que continua em `surveys`/oito
+    fontes. As expectativas do perpétuo, de `FORA_DA_CADEIA` e do contrato de URL (`PERPETUO`) não mudaram. As fixtures
+    antigas só ganharam `papel: "admin"`. O teste da 18.113 é o mesmo de antes (`diff` vazio) e passa com 19 de 19.
+  performance: >-
+    PASS. Abrir a etapa não pede a rota dos criativos: o painel desmonta com a aba inativa (AC6, com teste). O `useUserRole`
+    novo na etapa lê a query de `/api/me` que a sessão já faz. Ao voltar para a aba, o período volta a 30 dias, e o
+    react-query serve do cache (5 min).
+  security: >-
+    PASS. O convidado não tem a aba. Sem a aba não há `TabsContent`, e o hook também não pede (`podePedirOsCriativos`). A API
+    continua respondendo 403 ao convidado (18.113). Sem dado novo exposto.
+  documentation: >-
+    PASS. O Dev Agent Record traz decisões IDS, mutantes M1–M7, gates e File List, e bate com o diff. As questões Q1/Q2 foram
+    respondidas pelo @po.
+  api_contract: >-
+    NÃO SE APLICA. `git diff origin/main...HEAD -- packages/api packages/shared` vazio. O contrato segue no 73.
+
+meta_api_impact:
+  adds_meta_calls: NO
+  evidence: 'Só web. A aba usa a rota da 18.113, que lê só o banco.'
+
+technical_gates:
+  typecheck: "`npx turbo typecheck --filter='!@loyola-x/mcp'`: 5/5 (cache). Forçado no web (`--filter=@loyola-x/web --force`): 2/2, 0 em cache."
+  lint: '`npx turbo lint`: 6/6, web sem aviso. Só o aviso antigo de `routes/lp-campaigns.ts:57` (API).'
+  web_tests: '3115/3115 (206 arquivos), --testTimeout=60000'
+  build: '`npx turbo build --filter=@loyola-x/web --force`: 2/2 OK, 0 em cache. `/criativos` 25,8 kB, `/stages/[stageId]` 667 kB.'
+
+verified_by_qa:
+  ran:
+    - >-
+      AC4 lado a lado. Um teste temporário (apagado depois) usou o harness da 18.113: a página de `origin/main`
+      (`git show 146f070b:.../criativos/page.tsx`) ao lado da página nova, com a rota real e as mesmas fixtures, em 5
+      cenários: lançamento com dados, perpétuo, carregando, convidado e papel `null`. Os dois lados têm o mesmo
+      `textContent`, as mesmas folhas do DOM (tag, classe, atributos e texto) e os mesmos pedidos. A única diferença é o id
+      gerado pelo Radix, `_r_0_` × `_r_4_`. No HTML normalizado, a seção ficou dentro de `div.min-w-0.space-y-2 >
+      div.space-y-6`. Antes, ela era irmã no `p-6 space-y-6`. O espaço continua 1,5 rem e `min-w-0` num bloco não muda nada:
+      o visual é equivalente.
+    - '8 mutantes do QA, um por vez, contra os 3 arquivos (menu, aba 18.114, página 18.113), com `git diff --quiet` limpo no fim (lista abaixo).'
+    - 'Gates: typecheck (forçado no web), lint, suíte inteira da web, build forçado do web.'
+  read_only:
+    - 'Regras de hooks na `StagePage`: todos os hooks ficam nas linhas 77–149, antes do primeiro `return` (154).'
+    - '`useUserRole` devolve `"admin"` quando `/api/me` falha. Um convidado com `/api/me` fora do ar veria a aba, e a API daria 403. Isso já existia e vale igual para o cartão da 18.113.'
+    - 'Q2 do @po: com `?tab=criativos`, a etapa abre no default até o papel chegar. Depois disso, `abaSolicitada` continua na URL e a aba abre. Nenhum pedido sai antes.'
+  not_verified:
+    - 'Tela no navegador (a aba no menu, o clique em Dados e o link "Abrir em página própria").'
+
+mutations_by_qa:
+  killed:
+    - 'Q1 montar o `TabsContent` por `funnelType === "launch"` e não pelo menu (`stages/[stageId]/page.tsx:854`) → 1 (fio da etapa)'
+    - 'Q2 `CRIATIVOS` também no perpétuo (`menu-de-abas.ts:227`) → 5 (46.2 AC1, contrato de URL, (b), (d) e mais 1)'
+    - 'Q3 papel `null` tratado como admin (`ctx.papel ?? "admin"`) → 1 ((c))'
+    - 'Q4 link "Abrir em página própria" apontando para o hub (`aba-dos-criativos.tsx`) → 1 (AC3)'
+    - 'Q5 painel sem o frescor do gasto (`painel-dos-criativos.tsx`) → 1 (AC3)'
+    - 'Q8 a página usa o escopo da aba ("Todas as etapas do funil") → 5 (testes da 18.113)'
+  survived:
+    - 'Q6 página com `ehLancamento={true}` fixo (`criativos/page.tsx:38`) → TEST-001'
+    - 'Q7 página com `carregando={false}` fixo (`criativos/page.tsx:39`) → TEST-001'
+
+top_issues:
+  - id: 'TEST-001'
+    severity: low
+    status: open
+    finding: >-
+      O fio da página da 18.113 para o painel tem dois props sem teste: `ehLancamento` e `carregando`
+      (`criativos/page.tsx:38-39`). O teste da 18.113 só monta o funil de lançamento já carregado, porque o
+      `estado.funnelType` nunca sai de "launch". A lacuna já existia antes da extração, com os mesmos mutantes inline. O lado a
+      lado do QA mostrou que a página está igual hoje.
+    suggested_action: >-
+      Num toque futuro na página, cobrir o perpétuo ("A seção Criativos existe só no funil de lançamento.") e o funil
+      carregando (esqueleto, sem a seção). Não bloqueia.
+  - id: 'OPS-001'
+    severity: low
+    status: open
+    finding: 'A tela não foi conferida no navegador.'
+    suggested_action: 'Depois do deploy, abrir uma etapa de captação de um lançamento e conferir Dados → Criativos, `?tab=criativos` e o link para a página.'
+
+history:
+  - { at: '2026-12-11T23:22:21Z', gate: PASS, commit: 'e4f70593', note: 'Gate inicial de d965cbe1..e4f70593. TEST-001 e OPS-001 low.' }
+
+recommendation: 'Pronto para o @devops. Nada bloqueia o push. Só web, sem contrato novo.'
+
+waiver: { active: false }
