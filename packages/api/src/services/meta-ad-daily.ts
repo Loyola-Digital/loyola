@@ -140,3 +140,63 @@ export async function carregarCriativosDaEtapa(db: Database, p: Params): Promise
   });
 
 }
+
+/**
+ * Story 18.113 (A-1) — o gasto por anúncio E por dia das campanhas do funil.
+ *
+ * Mesmo filtro de `carregarCriativosDaEtapa` (`projectId` + `inArray(campaignId)`
+ * + `dateStart` entre início e fim, índice `idx_meta_ad_insights_campaign`), mas
+ * só as 5 colunas de que a seção Criativos do funil precisa, sem os `jsonb`. O
+ * `spend` sai LÍQUIDO (sem imposto), uma linha por anúncio e dia: o imposto da
+ * Meta depende da data (`applyMetaTax`) e é aplicado na conta pura, linha a
+ * linha. `carregarCriativosDaEtapa` não serve: não devolve `campaignId` e já
+ * entrega o gasto somado e tributado.
+ *
+ * Só banco: nunca chama a Meta (regra do repo desde o estouro de rate limit de
+ * 2026-07-16). Lista de campanhas vazia → nenhuma linha (sem o filtro, viria a
+ * conta inteira).
+ */
+export interface LinhaDeGastoDoAnuncio {
+  adId: string;
+  adName: string | null;
+  campaignId: string;
+  dia: string;
+  /** Gasto líquido da Meta, sem imposto. */
+  spend: number;
+}
+
+export async function carregarGastoPorAnuncioEDia(
+  db: Database,
+  p: { projectId: string; campaignIds: string[]; from: string; to: string },
+): Promise<LinhaDeGastoDoAnuncio[]> {
+  if (p.campaignIds.length === 0) return [];
+  const rows = await db
+    .select({
+      adId: metaAdInsightsDaily.adId,
+      adName: metaAdInsightsDaily.adName,
+      campaignId: metaAdInsightsDaily.campaignId,
+      dateStart: metaAdInsightsDaily.dateStart,
+      spend: metaAdInsightsDaily.spend,
+    })
+    .from(metaAdInsightsDaily)
+    .where(
+      and(
+        eq(metaAdInsightsDaily.projectId, p.projectId),
+        inArray(metaAdInsightsDaily.campaignId, p.campaignIds),
+        gte(metaAdInsightsDaily.dateStart, p.from),
+        lte(metaAdInsightsDaily.dateStart, p.to),
+      ),
+    );
+  const linhas: LinhaDeGastoDoAnuncio[] = [];
+  for (const r of rows) {
+    if (!r.adId) continue;
+    linhas.push({
+      adId: r.adId,
+      adName: r.adName ?? null,
+      campaignId: r.campaignId ?? "",
+      dia: r.dateStart,
+      spend: Number(r.spend ?? 0) || 0,
+    });
+  }
+  return linhas;
+}
