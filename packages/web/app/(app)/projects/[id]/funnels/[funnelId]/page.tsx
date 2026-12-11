@@ -32,6 +32,8 @@ import { planejamentoHref, temPainelDePlanejamento } from "@/lib/utils/planejame
 import { OrphanCampaignsBanner } from "@/components/funnels/orphan-campaigns-banner";
 import { LinksCard } from "@/components/funnels/links-link";
 import { TrackingCard } from "@/components/funnels/tracking-link";
+import { CriativosCard } from "@/components/funnels/criativos-do-funil/criativos-card"; // Story 18.113
+import { mostraCartaoDosCriativos } from "@/lib/utils/criativos-do-funil";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -333,6 +335,8 @@ export default function FunnelPage() {
         <LinksCard projectId={params.id} funnelId={params.funnelId} />
         <TrackingCard projectId={params.id} funnelId={params.funnelId} />
         {temPainelDePlanejamento(funnelData.funnelType) && <PlanejamentoCard projectId={params.id} funnelId={params.funnelId} />}
+        {/* Story 18.113 (AC1, AC12) — só no lançamento, e nunca para o convidado. */}
+        {mostraCartaoDosCriativos(funnelData.funnelType, role) && <CriativosCard projectId={params.id} funnelId={params.funnelId} />}
       </div>
 
       {/* Nova etapa — o wizard (nome, tipo, codigo de match, campanhas, planilha) */}

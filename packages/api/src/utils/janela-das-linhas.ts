@@ -36,8 +36,25 @@ export function recortarLinhasPelaJanela(
   days: number,
   hoje: string,
 ): RecorteDaJanela {
+  return recortarLinhasEntre(rows, dateIdx, inicioDaJanela(days, hoje), hoje);
+}
+
+/**
+ * Story 18.113 (ADAPT): o mesmo recorte com a janela já resolvida — o
+ * "Lançamento inteiro" começa no primeiro dia com gasto, não em `hoje − days`.
+ * Mesmas regras: sem coluna de data, nenhuma linha sai e `aplicada` é `false`;
+ * data ilegível sai e conta em `semData`.
+ *
+ * @param inicio primeiro dia (`YYYY-MM-DD`), inclusivo
+ * @param fim    último dia (`YYYY-MM-DD`), inclusivo
+ */
+export function recortarLinhasEntre(
+  rows: string[][],
+  dateIdx: number,
+  inicio: string,
+  fim: string,
+): RecorteDaJanela {
   if (dateIdx < 0) return { linhas: rows, aplicada: false, foraDaJanela: 0, semData: 0 };
-  const inicio = inicioDaJanela(days, hoje);
   let foraDaJanela = 0;
   let semData = 0;
   const linhas = rows.filter((row) => {
@@ -46,7 +63,7 @@ export function recortarLinhasPelaJanela(
       semData++;
       return false;
     }
-    if (dia < inicio || dia > hoje) {
+    if (dia < inicio || dia > fim) {
       foraDaJanela++;
       return false;
     }

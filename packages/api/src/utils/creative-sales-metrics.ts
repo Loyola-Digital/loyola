@@ -68,6 +68,37 @@ function parseDate(val: string | undefined): Date | null {
 }
 
 
+/**
+ * Story 18.113 (ADAPT, AC5): o valor de uma linha de venda — o bruto, com
+ * reserva no líquido. Saiu de dentro de `computeCreativeSalesMetrics` sem mudar:
+ * a seção Criativos do funil lê a venda com a MESMA regra. Quem chama descarta
+ * a linha com valor ≤ 0 (18.49).
+ */
+export function valorDaLinhaDeVenda(
+  row: readonly string[],
+  idx: Pick<SaleColumnIdx, "bruto" | "liquido">,
+): number {
+  const bruto = idx.bruto !== -1 ? parseNumber(row[idx.bruto]) : 0;
+  const liquido = idx.liquido !== -1 ? parseNumber(row[idx.liquido]) : 0;
+  return bruto > 0 ? bruto : liquido;
+}
+
+/**
+ * Story 18.113 (ADAPT, AC5): a chave do retry-guard da 18.51a — mesmo
+ * transactionId + mesmo produto é retry do gateway (descarta); produto diferente
+ * no mesmo tx é order bump (conta). Sem tx, a própria linha. Saiu de dentro de
+ * `computeCreativeSalesMetrics` sem mudar.
+ */
+export function chaveDeRetryDaVenda(
+  row: readonly string[],
+  idx: Pick<SaleColumnIdx, "tx" | "product">,
+  rowIndex: number,
+): string {
+  const txId = idx.tx !== -1 ? (row[idx.tx] ?? "").trim() : "";
+  const product = idx.product !== -1 ? (row[idx.product] ?? "").trim().toLowerCase() : "";
+  return txId ? `tx|${txId}|${product}` : `row|${rowIndex}`;
+}
+
 function inc(map: Map<string, number>, key: string, delta: number): void {
   map.set(key, (map.get(key) ?? 0) + delta);
 }
@@ -101,17 +132,14 @@ export function computeCreativeSalesMetrics(
     const adId = utmContentEfetivo(row[idx.utmContent] ?? "");
     if (!adId) continue;
 
-    const bruto = idx.bruto !== -1 ? parseNumber(row[idx.bruto]) : 0;
-    const liquido = idx.liquido !== -1 ? parseNumber(row[idx.liquido]) : 0;
-    const value = bruto > 0 ? bruto : liquido;
+    const value = valorDaLinhaDeVenda(row, idx);
     // Espelha o filtro do endpoint (18.49): linha sem valor não é venda.
     if (value <= 0) continue;
 
-    const txId = idx.tx !== -1 ? (row[idx.tx] ?? "").trim() : "";
     const product =
       idx.product !== -1 ? (row[idx.product] ?? "").trim().toLowerCase() : "";
 
-    const retryKey = txId ? `tx|${txId}|${product}` : `row|${rowIndex}`;
+    const retryKey = chaveDeRetryDaVenda(row, idx, rowIndex);
     if (retrySeen.has(retryKey)) continue;
     retrySeen.add(retryKey);
 

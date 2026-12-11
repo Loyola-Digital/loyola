@@ -845,4 +845,20 @@
 // → 403. A web separa a API antiga pelo 404 `Not Found` ou pela falta das três
 // `colunas`. Só contagens; a única chave é o id do anúncio na Meta. Nenhuma rota
 // existente muda. `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 72;
+//
+// v73 (Story 18.113 — Criativos do funil: destaques Menor CPL, Maior ROAS e Maior
+// % Faixa A+B, com a tabela por criativo; sem migration): rota nova `GET
+// /api/projects/:projectId/funnels/:funnelId/criativos?days=N` (ou
+// `?periodo=lancamento`), que responde `{ janela: { preset, days, inicio, fim },
+// primeiroDiaComGasto, motivo, linhas: { chave, nome, adIdRepresentante, anuncios,
+// campanhas, investimento, leads, leadsComFaixa, leadsAB, vendas, faturamento }[],
+// naoIdentificado, total, conciliacao, fontes, avisos, metaAtualizadoEm, _cache }`
+// (tipo em `shared/src/criativos-do-funil.ts`; `avisos` inclui
+// `leadsDeOutrasOrigensPagas` e `planilhasSemUtmSource`, Q1/Q5 do @po). Só somas: o CPL, o ROAS e o %
+// A+B são da web. O investimento já vem com o imposto da Meta por dia: a web não
+// reaplica. `503 { motivo: "calculando" }` quando a conta passa de 30 s (segue em
+// segundo plano) e `503 { motivo: "falha_leitura", fonte }` quando uma planilha de
+// leads ou de vendas falha sem cache. Convidado → 403. A web separa a API antiga
+// pelo 404 `Not Found` e confere o eco da `janela`. Nenhuma rota existente muda.
+// `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 73;

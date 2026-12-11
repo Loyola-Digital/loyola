@@ -1,0 +1,167 @@
+schema: 1
+story: '18.113'
+story_title: 'Criativos do funil — destaques Menor CPL, Maior ROAS e Maior % Faixa A+B, com a tabela por criativo'
+gate: PASS
+status_reason: >-
+  Re-review de 22b6d414..931ff198. REL-001 fechado: a chave agora leva o preset e o `days`, e a conta em andamento usa a
+  mesma chave. Os dois mutantes da chave caem. TEST-001 a TEST-005 fechados: dos 12 mutantes vivos, 11 caem e o Q12 da rota é
+  equivalente. O @po ratificou a REQ-001 e aceitou a PERF-001 como dívida. Os gates e o build estão limpos. Ficam a T10
+  pós-deploy (OPS-001) e a PERF-001 (aceita).
+reviewer: 'Quinn'
+updated: '2026-12-11T18:39:40Z'
+pr: null
+branch: 'feat/18.113-criativos-do-funil (base 18a68da4; origin/main em 17e67b57, conferido com fetch, ainda no contrato 72)'
+commits: ['bb351ff2', 'ded364d5', 'd373cb3a', '95f5c75f', '91ddc47b', '4e2e42e4', '05e66784', '647db3b0', '1d531266', '2b2690cd', '931ff198']
+coderabbit_status: 'SKIPPED (CLI não disponível nesta máquina macOS)'
+
+checks:
+  code_review: >-
+    PASS. A conta pura (`utils/criativos-do-funil.ts`) não usa banco, planilha nem relógio. A rota só busca, recorta, compacta
+    e guarda. As razões (CPL, ROAS, % A+B) moram num lugar só na web (A-4). `chaveDoCriativo` é uma só, no shared, usada pelo
+    gasto e pelo lead pelo nome. Os ADAPT (`valorDaLinhaDeVenda`, `chaveDeRetryDaVenda`, `recortarLinhasEntre`) mudam só a
+    forma: a lógica é a mesma.
+  unit_tests: >-
+    PASS no re-review (API: 10 falhas antigas e 5922 passam; os 65 testes da story passam. Web: 3105/3105). Gate inicial: CONCERNS. API: 5911 passam e 10 falham, as 10 antigas do main (funnel-stages-lead-inputs 3, instagram-routes 1, instagram 1,
+    projects 3, schema 2). Os 54 testes da story passam. Web: 3101/3101 em 205 arquivos, com --testTimeout=60000. Os testes do fio
+    existem e são bons (rota real com banco falso que honra o `where`, e a página real sobre a rota real). Mas 12 dos 19 mutantes do QA
+    sobreviveram (TEST-001 a TEST-005).
+  acceptance_criteria: >-
+    PASS. Re-review: TEST-001/003/004 fechados e REQ-001 ratificada pelo @po. Gate inicial: AC1 a AC12 atendidas no código. AC13 (a)–(u) com teste. Ressalvas: AC9 usa um Dialog próprio (REQ-001), e a
+    cobertura de parte da AC2/AC5 é fraca (TEST-001, TEST-003, TEST-004). A T10 fica para depois do deploy.
+  no_regressions: >-
+    PASS. `computeCreativeSalesMetrics` (18.55), `recortarLinhasPelaJanela` (18.85), galeria, `stage-creative-performance`,
+    `creative-revenue` e `lead-scoring`: as suítes antigas passam iguais. `top-creatives-gallery.tsx` não mudou.
+    `day-range-picker.tsx` só ganhou o `export`. As quatro escritas de `stage-sales-spreadsheets` ganharam um `delete` com a
+    falha engolida, depois do write.
+  performance: >-
+    PASS no re-review. A PERF-001 foi aceita pelo @po como dívida. Gate inicial: CONCERNS (low). Zero chamada à Meta: só `meta_ad_insights_daily` (5 colunas, filtro por campanha) e
+    `meta_campaign_insights_daily`. Teto de 4 leituras externas, orçamento de 30 s com conta em segundo plano, cache de 2 h e
+    invalidação pela planilha de vendas. A série de 730 dias por campanha é lida em todo pedido, até no cache hit (é leve).
+    As chaves do cache levam o `fim` e acumulam uma por dia, sem limpeza (PERF-001).
+  security: >-
+    PASS. O convidado recebe 403 antes de qualquer consulta. Funil de outro projeto dá 404, e o cache é buscado com o
+    `projectId`. Parâmetros e query passam por zod (`refresh` em enum). A resposta e o cache só têm somas e nomes de
+    anúncio/etapa/planilha. Os logs têm só etapa, rótulo, linhas e ms. Os outros papéis leem qualquer projeto, como nas rotas
+    vizinhas.
+  documentation: >-
+    PASS. Dev Agent Record com desvios, mutantes, T0 parcial e File List. A metodologia (AC10) bate com o código, inclusive os
+    números de vendas sem e-mail ("até N", Q6), outras origens (Q1) e etapas sem planilha.
+  api_contract: >-
+    PASS. `API_CONTRACT_VERSION` 72 → 73, com a linha de histórico. `origin/main` (17e67b57) ainda está em 72. Rota nova e
+    aditiva. `packages/mcp` sem diff.
+
+meta_api_impact:
+  adds_meta_calls: NO
+  evidence: >-
+    A rota não importa `fetchAllAdInsights` nem `fetchCampaignDailyInsightsForIdsWithCache`. O gasto vem de
+    `carregarGastoPorAnuncioEDia` e `getCampaignDailySpendFromDb`, só banco. O teste "a rota não chama a Meta ao vivo" lê o
+    arquivo.
+
+technical_gates:
+  typecheck: "`npx turbo typecheck --filter='!@loyola-x/mcp' --force`: 5/5 OK"
+  lint: '`npx turbo lint`: 6/6, 0 erros. Só o aviso antigo de `routes/lp-campaigns.ts:57`.'
+  api_tests: '5911 passam, 10 falham (as 10 antigas do main, nos mesmos 5 arquivos)'
+  web_tests: '3101/3101 (205 arquivos), --testTimeout=60000'
+  build: 'Re-review: `npx turbo build --filter=@loyola-x/api --filter=@loyola-x/web --force`: 4/4 OK, a rota `/projects/[id]/funnels/[funnelId]/criativos` no build do Next (25,2 kB).'
+  re_review: >-
+    Re-review, depois das correções e com a árvore limpa: typecheck forçado 5/5. Lint 6/6 com 0 erros. API: 5922 passam e 10
+    falham, as 10 antigas. Web: 3105/3105 com --testTimeout=60000.
+
+verified_by_qa:
+  ran:
+    - >-
+      REL-001 reproduzido na rota real (arquivo de teste temporário, apagado depois): `days=91` começa em 2025-09-01, o mesmo
+      primeiro dia com gasto da fixture. O pedido seguinte, `periodo=lancamento`, volta com `_cache.hit: true` e
+      `janela: { preset: "dias", days: 91 }`.
+    - 'Gates: typecheck forçado, lint, suítes inteiras da API e da web.'
+    - '19 mutantes do QA, um por vez, com o arquivo restaurado e `git diff --quiet` limpo em todos (lista abaixo).'
+  read_only:
+    - 'AC2–AC5 lidas linha a linha contra `contarCriativosDoFunil` e a rota.'
+    - '`selectedAnywhere` (`routes/funnels.ts:813-820`) e a união de campanhas da rota usam a mesma regra (`c.id`).'
+    - '`faixaPorLead`: a primeira resposta vence por pessoa. Uma resposta fora de A–D na etapa do primeiro cadastro também vence e deixa a pessoa sem faixa. Coerente com "a primeira resposta vence".'
+    - '`fontesDeVendaDaEtapa` devolve a fonte Kiwify com o `subtype` pedido. Com isso, `ehIngresso` vale para a Kiwify da Paga.'
+  not_verified:
+    - 'Produção: T0 (contagens reais) e T10 (conferência pós-deploy).'
+    - 'Tela no navegador.'
+
+mutations_by_qa:
+  note: >-
+    Os mutantes da API rodaram contra os 2 arquivos de teste da API e também contra os 2 da web (o teste de componente sobe a
+    rota real). Os da web rodaram com --testTimeout=60000, e o teste que caiu foi conferido em cada um.
+  killed:
+    - 'Q2 lista de leads ignora o ingresso da Paga → (r)'
+    - 'Q10 vendas sem o recorte da janela → 3 testes da rota'
+    - 'Q11 leads sem o recorte da janela → 5 testes da rota'
+    - 'Q13 telefone não une a pessoa ao e-mail → "a mesma pessoa por telefone…"'
+    - 'Q15 vendas na ordem inversa das etapas → (u)'
+    - 'W1 não identificado com investimento 0 na tabela → página da rota real até a tela'
+    - 'W4 top 10 desligado → tabela (AC7)'
+  survived:
+    - 'Q3 venda vai para o primeiro cadastro mesmo não identificado (`utils/criativos-do-funil.ts:333`) → TEST-001'
+    - 'Q8 faixa pela etapa do primeiro cadastro bruto, e não do identificado (`:307`) → TEST-001'
+    - 'Q6 chave de retry da linha sem transação sem o prefixo da fonte (`routes/criativos-do-funil.ts:439`) → TEST-002'
+    - 'Q7 venda de valor 0 entra (`utils/criativos-do-funil.ts:234`, `!(v.valor > 0)` → `v.valor < 0`) → TEST-003'
+    - 'Q5 etapas por `createdAt` em vez de `sortOrder` (`routes/criativos-do-funil.ts:209`) → TEST-004'
+    - 'Q14 mesmo dia e etapa: a ordem da planilha invertida (`utils/criativos-do-funil.ts:166`) → TEST-004'
+    - 'Q12 pesquisas todas com a mesma ordem de etapa (`routes/criativos-do-funil.ts:494`) → TEST-004'
+    - 'Q9 cadastro sem data vai para o começo (`utils/criativos-do-funil.ts:161-162`) → TEST-004'
+    - 'Q1 linha `main_product` da Paga vira ingresso (`routes/criativos-do-funil.ts:422`) → TEST-004'
+    - 'Q4 o telefone de um cadastro posterior não entra na pessoa (`utils/criativos-do-funil.ts:279`) → TEST-004'
+    - 'W2 a seção ignora `motivoSemFaixas` (`secao-dos-criativos.tsx:59`) → TEST-005'
+    - 'W3 o Total ignora o motivo das faixas (`tabela-dos-criativos.tsx:163`) → TEST-005'
+
+re_review:
+  range: '22b6d414..931ff198'
+  ran:
+    - >-
+      REL-001 no fio: a chave é `{funnelId}:{preset}:{days|-}:{inicio}:{fim}:v3`, montada em `routes/criativos-do-funil.ts:262`.
+      É a mesma chave do cache e do `emAndamento`. Mutantes R1 (tirar o preset e o `days` da chave) e R2 (tirar só o `days`):
+      caem 3 e 2 testes da rota. Os testes cobrem as duas ordens e os dois pedidos ao mesmo tempo. A web tem os dois testes do
+      dia 30 do lançamento.
+    - >-
+      Os 12 mutantes que tinham sobrevivido, de novo, um por vez, com `git diff --quiet` limpo: Q1, Q3, Q4, Q5, Q6, Q7, Q8,
+      Q9, Q14, W2 e W3 caem, cada um no teste novo que o nomeia. Na base, os 65 testes da API e os 44 da web passam.
+    - >-
+      Q12 da rota (`ordemDaEtapa: 0` nas pesquisas) segue vivo e é EQUIVALENTE. As tarefas de pesquisa entram na ordem da
+      grade (`for (const etapa of etapas)`, já em `sortOrder`), e o resultado sai na ordem das tarefas. O `sort` é estável e a
+      etapa do primeiro cadastro é achada pelo `etapaId`, então a ordem não muda. A regra da ordem na conta tem teste próprio
+      ("a primeira das outras pela ordem da grade, e não pela de chegada").
+    - 'Gates e build rodados de novo com a árvore limpa. A primeira rodada pegou um mutante aplicado ao mesmo tempo (11 falhas) e foi descartada.'
+  read_only:
+    - 'A ratificação da REQ-001 e o aceite da PERF-001 pelo @po (931ff198). Dev Agent Record das correções (2b2690cd).'
+    - '`origin/main` (17e67b57) segue no contrato 72: o 73 ainda é o próximo livre.'
+  not_verified:
+    - 'Produção e tela em navegador (T10).'
+
+top_issues:
+  - id: 'OPS-001'
+    severity: low
+    status: open
+    finding: >-
+      A T10 (conferência pós-deploy) e a T0 (contagens reais) estão abertas. Até a API subir, a web mostra "API atrás" no lugar
+      da seção.
+    suggested_action: >-
+      Depois do deploy, fazer a conferência do Critério de pronto e olhar o log `{ etapa, fonte, linhas, ms }` da primeira
+      abertura do "Lançamento inteiro". O @devops confere se o 73 ainda é o próximo contrato livre.
+  - id: 'PERF-001'
+    severity: low
+    status: accepted
+    finding: 'A chave leva o `fim` e o preset: uma entrada por dia e por preset, sem limpeza do `public_metrics_cache`.'
+    suggested_action: 'Aceita pelo @po como dívida (931ff198), até a story de pré-cálculo ou de limpeza.'
+
+resolved_issues:
+  - { id: 'REL-001', severity: medium, status: fixed, how: '1d531266. Preset e `days` na chave (`v3`), que serve ao cache e à conta em andamento. Mutantes R1/R2 caem.' }
+  - { id: 'TEST-001', severity: medium, status: fixed, how: '1d531266. Venda e faixa no cadastro identificado. Q3 e Q8 caem.' }
+  - { id: 'TEST-002', severity: low, status: fixed, how: '1d531266. Duas planilhas sem coluna de transação. Q6 cai.' }
+  - { id: 'TEST-003', severity: low, status: fixed, how: '1d531266. Comprador só com venda de R$ 0. Q7 cai.' }
+  - { id: 'TEST-004', severity: low, status: fixed, how: '1d531266. Q1, Q4, Q5, Q9 e Q14 caem. Q12 da rota é equivalente.' }
+  - { id: 'TEST-005', severity: low, status: fixed, how: '1d531266. Sem Lead Scoring e com a pesquisa falhando, na página com a rota real. W2 e W3 caem.' }
+  - { id: 'REQ-001', severity: low, status: resolved, how: '931ff198. O @po ratificou o Dialog próprio na AC9.' }
+
+history:
+  - { at: '2026-12-11T18:07:20Z', gate: CONCERNS, commit: '22b6d414', note: 'Gate inicial de 1cf375f8..647db3b0. REL-001 e TEST-001 medium; TEST-002..005, REQ-001, PERF-001 e OPS-001 low.' }
+  - { at: '2026-12-11T18:39:40Z', gate: PASS, note: 'Re-review de 22b6d414..931ff198. Abertos: OPS-001 (T10) e PERF-001 (aceita).' }
+
+recommendation: 'Pronto para o @devops. Nenhum item bloqueia o push. A T10 vem depois do deploy.'
+
+waiver: { active: false }
