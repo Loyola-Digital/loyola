@@ -10,6 +10,7 @@ import {
 } from "../db/schema.js";
 import { readSheetData, clearSheetDataCache } from "../services/google-sheets.js";
 import { esquecerCreativePerformanceDaEtapa } from "../utils/cache-da-creative-performance.js";
+import { esquecerCriativosDoFunil } from "../utils/cache-dos-criativos-do-funil.js";
 
 // ============================================================
 // SCHEMAS
@@ -263,6 +264,10 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
       await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
         fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
       );
+      // Story 18.113: a seção Criativos do funil lê as vendas de todas as etapas.
+      await esquecerCriativosDoFunil(fastify.db, params.data.projectId, params.data.funnelId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache dos criativos do funil"),
+      );
 
       return reply.code(201).send(shapeRow(row));
     }
@@ -297,6 +302,10 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
       // depois de mudar a planilha de vendas, a próxima abertura recalcula.
       await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
         fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
+      // Story 18.113: a seção Criativos do funil lê as vendas de todas as etapas.
+      await esquecerCriativosDoFunil(fastify.db, params.data.projectId, params.data.funnelId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache dos criativos do funil"),
       );
 
       return reply.code(204).send();
@@ -333,6 +342,10 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
       // depois de mudar a planilha de vendas, a próxima abertura recalcula.
       await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
         fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
+      // Story 18.113: a seção Criativos do funil lê as vendas de todas as etapas.
+      await esquecerCriativosDoFunil(fastify.db, params.data.projectId, params.data.funnelId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache dos criativos do funil"),
       );
 
       return reply.code(204).send();
@@ -424,6 +437,10 @@ export default fp(async function stageSalesSpreadsheetsRoutes(fastify) {
       // depois de mudar a planilha de vendas, a próxima abertura recalcula.
       await esquecerCreativePerformanceDaEtapa(fastify.db, params.data.projectId, params.data.stageId, (err) =>
         fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache da creative-performance"),
+      );
+      // Story 18.113: a seção Criativos do funil lê as vendas de todas as etapas.
+      await esquecerCriativosDoFunil(fastify.db, params.data.projectId, params.data.funnelId, (err) =>
+        fastify.log.warn({ err }, "sales-spreadsheets: falha ao esquecer o cache dos criativos do funil"),
       );
 
       return reply.code(200).send(shapeRow(row));

@@ -114,6 +114,7 @@ import funnelGroupsRoutes from "./routes/funnel-groups.js";
 import funnelBatchTurnsRoutes from "./routes/funnel-batch-turns.js";
 import zoomStageRoutes from "./routes/zoom-stage.js";
 import stageCreativePerformanceRoutes from "./routes/stage-creative-performance.js";
+import criativosDoFunilRoutes from "./routes/criativos-do-funil.js";
 import driveCreativesRoutes from "./routes/drive-creatives.js";
 import lpCampaignsRoutes from "./routes/lp-campaigns.js";
 import mauticRoutes from "./routes/mautic.js";
@@ -330,6 +331,8 @@ export async function buildServer() {
   await app.register(funnelBatchTurnsRoutes);
   await app.register(zoomStageRoutes);
   await app.register(stageCreativePerformanceRoutes);
+  // Story 18.113: Criativos do funil (lançamento), do lead à venda.
+  await app.register(criativosDoFunilRoutes);
   await app.register(driveCreativesRoutes);
   await app.register(lpCampaignsRoutes);
   await app.register(mauticRoutes);
