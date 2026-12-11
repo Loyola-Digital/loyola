@@ -233,6 +233,21 @@ export {
   chaveDoNomeSeUnico,
   utmContentEhONomeDoCriativo,
 } from "./leads-pagos.js";
+// Story 18.113: a chave do criativo no funil (o gasto e o lead pelo nome passam
+// pela MESMA função) e o formato da resposta de `GET …/funnels/:funnelId/criativos`.
+// Módulos folha: o web importa por subpath (`@loyola-x/shared/src/chave-do-criativo`,
+// `@loyola-x/shared/src/criativos-do-funil`), a API por aqui.
+export { chaveDoCriativo } from "./chave-do-criativo.js";
+export type {
+  SomasDoCriativo,
+  LinhaDoCriativo,
+  PresetDaJanelaDosCriativos,
+  JanelaDosCriativosDoFunil,
+  MotivoDosCriativosDoFunil,
+  EtapaDoAviso,
+  CriativosDoFunilResposta,
+  ErroDosCriativosDoFunil,
+} from "./criativos-do-funil.js";
 // Story 18.90: a causa de uma falha do GA4 (código + mensagem que diz o que
 // fazer). Módulo folha: o web importa por subpath (`@loyola-x/shared/src/ga4-erros`).
 export {
