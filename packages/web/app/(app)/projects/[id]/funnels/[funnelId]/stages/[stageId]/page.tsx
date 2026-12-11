@@ -67,7 +67,9 @@ import { classificarFamilia } from "@loyola-x/shared/src/cadeia-cac";
 import { CadeiaCacStageTab } from "@/components/funnels/cadeia-cac-stage-tab";
 import { PanoramaDoProjeto } from "@/components/funnels/panorama-do-projeto";
 import { StageTabsNav } from "@/components/funnels/stage-tabs-nav";
-import { montarMenuDeAbas, resolverAbaAtiva } from "@/lib/utils/menu-de-abas";
+import { grupoDaAba, montarMenuDeAbas, resolverAbaAtiva } from "@/lib/utils/menu-de-abas";
+import { useUserRole } from "@/lib/hooks/use-user-role";
+import { AbaDosCriativos } from "@/components/funnels/criativos-do-funil/aba-dos-criativos";
 import { rotuloDoTipoDeEtapa } from "@/lib/utils/rotulos-de-etapa";
 
 export default function StagePage() {
@@ -120,6 +122,9 @@ export default function StagePage() {
   const { data: funnelData, isLoading: funnelLoading } = useFunnel(params.id, params.funnelId);
   const { data: stage, isLoading: stageLoading } = useFunnelStage(params.id, params.funnelId, params.stageId);
   const updateStage = useUpdateStage(params.id, params.funnelId, params.stageId);
+  // Story 18.114 — o papel decide a aba "Criativos" (o convidado não a vê).
+  // Aqui em cima, antes dos `return` de etapa dedicada: é um hook.
+  const papel = useUserRole();
   const [matchCodeDraft, setMatchCodeDraft] = useState("");
 
   /**
@@ -326,6 +331,7 @@ export default function StagePage() {
     // classe de defeito que o Epic 44 existe para impedir (o `connectRate`
     // ficou 18 a 35 p.p. errado por mais de um ano — Story 44.2).
     familiaCadeiaCac: classificarFamilia(stage.stageType, funnelType),
+    papel,
   });
   const activeTab = resolverAbaAtiva(menuDeAbas, abaEscolhida ?? abaSolicitada);
 
@@ -837,6 +843,17 @@ export default function StagePage() {
               projectId={params.id}
               days={paidSalesDays}
             />
+          </TabsContent>
+        )}
+
+        {/* Story 18.114 — a seção Criativos do funil (18.113) dentro de Dados.
+            Monta só quando o menu tem a aba — a regra (lançamento, fora do
+            convidado) mora em `montarMenuDeAbas`, não aqui. Sem `forceMount`:
+            o Radix desmonta a aba inativa, e o pedido dos criativos só sai
+            com a aba aberta (AC6). */}
+        {grupoDaAba(menuDeAbas, "criativos") !== null && (
+          <TabsContent value="criativos" className="mt-6">
+            <AbaDosCriativos projectId={params.id} funnelId={params.funnelId} />
           </TabsContent>
         )}
 

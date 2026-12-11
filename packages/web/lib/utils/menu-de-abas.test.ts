@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Images } from "lucide-react";
 import {
   ABA_PADRAO,
   abaPadraoDoGrupo,
@@ -15,12 +16,14 @@ const LANCAMENTO_CAPTACAO_PAGA: ContextoDeAbas = {
   funnelType: "launch",
   ehCaptacaoPagaStage: true,
   familiaCadeiaCac: "paga",
+  papel: "admin",
 };
 
 const PERPETUO: ContextoDeAbas = {
   funnelType: "perpetual",
   ehCaptacaoPagaStage: false,
   familiaCadeiaCac: "paga",
+  papel: "admin",
 };
 
 /** Lançamento fora da captação paga: o grupo Meta Ads fica sem filhos. */
@@ -28,6 +31,7 @@ const LANCAMENTO_SEM_CAPTACAO_PAGA: ContextoDeAbas = {
   funnelType: "launch",
   ehCaptacaoPagaStage: false,
   familiaCadeiaCac: "gratuita",
+  papel: "admin",
 };
 
 /** `lyrio` / `comercial` / `debriefing` — família `null`. */
@@ -35,7 +39,30 @@ const FORA_DA_CADEIA: ContextoDeAbas = {
   funnelType: "launch",
   ehCaptacaoPagaStage: true,
   familiaCadeiaCac: null,
+  papel: "admin",
 };
+
+/** Story 18.114 — o convidado na mesma etapa paga do lançamento. */
+const CONVIDADO_NO_LANCAMENTO: ContextoDeAbas = { ...LANCAMENTO_CAPTACAO_PAGA, papel: "guest" };
+
+/** Story 18.114 — funil de app mobile (Lyrio): nem Análise MVP, nem Criativos. */
+const MOBILE: ContextoDeAbas = {
+  funnelType: "mobile",
+  ehCaptacaoPagaStage: true,
+  familiaCadeiaCac: "paga",
+  papel: "admin",
+};
+
+const OITO_FONTES = [
+  "surveys",
+  "spreadsheets",
+  "switchy-links",
+  "lead-scoring",
+  "organic-media",
+  "mautic",
+  "ga4",
+  "nps",
+];
 
 const idsDe = (ctx: ContextoDeAbas) => montarMenuDeAbas(ctx).map((g) => g.id);
 const grupo = (ctx: ContextoDeAbas, id: string) => {
@@ -69,16 +96,13 @@ describe("montarMenuDeAbas — estrutura", () => {
   });
 
   it("agrupa as oito fontes de dados em Dados, na ordem de antes", () => {
+    // Story 18.114 — no lançamento a aba "Criativos" vem antes delas (é análise);
+    // as oito fontes seguem na ordem de antes, logo depois.
     expect(grupo(LANCAMENTO_CAPTACAO_PAGA, "dados").filhos.map((f) => f.value)).toEqual([
-      "surveys",
-      "spreadsheets",
-      "switchy-links",
-      "lead-scoring",
-      "organic-media",
-      "mautic",
-      "ga4",
-      "nps",
+      "criativos",
+      ...OITO_FONTES,
     ]);
+    expect(grupo(CONVIDADO_NO_LANCAMENTO, "dados").filhos.map((f) => f.value)).toEqual(OITO_FONTES);
   });
 
   it("mantém Relatórios no primeiro nível, fora do grupo Inácio", () => {
@@ -128,10 +152,11 @@ describe("montarMenuDeAbas — elegibilidade (AC1/AC4)", () => {
   it("lançamento: a Análise MVP NÃO vaza para Dados", () => {
     // A armadilha que o @po barrou: mutar o const de módulo com `unshift`
     // vazaria a aba para todo funil. Espalhar mantém a elegibilidade.
+    // Story 18.114 — o topo do lançamento passou a ser a aba "Criativos".
     for (const ctx of [LANCAMENTO_CAPTACAO_PAGA, LANCAMENTO_SEM_CAPTACAO_PAGA]) {
       const dados = montarMenuDeAbas(ctx).find((g) => g.id === "dados");
       expect(dados?.filhos.map((f) => f.value)).not.toContain("analise-mvp");
-      expect(dados?.filhos[0]?.value).toBe("surveys");
+      expect(dados?.filhos[0]?.value).toBe("criativos");
     }
   });
 
@@ -190,7 +215,10 @@ describe("abaPadraoDoGrupo (AC3)", () => {
     // devolve `filhos[0]`, então pôr a Análise MVP em primeiro muda o destino do
     // clique no pai "Dados". Aceito e travado aqui para não chegar como surpresa.
     expect(abaPadraoDoGrupo(grupo(PERPETUO, "dados"))).toBe("analise-mvp");
-    expect(abaPadraoDoGrupo(grupo(LANCAMENTO_CAPTACAO_PAGA, "dados"))).toBe("surveys");
+    // Story 18.114 (AC1) — no lançamento, clicar em Dados abre Criativos; para o
+    // convidado, que não tem a aba, segue abrindo Pesquisas.
+    expect(abaPadraoDoGrupo(grupo(LANCAMENTO_CAPTACAO_PAGA, "dados"))).toBe("criativos");
+    expect(abaPadraoDoGrupo(grupo(CONVIDADO_NO_LANCAMENTO, "dados"))).toBe("surveys");
   });
 });
 
@@ -249,10 +277,17 @@ describe("resolverAbaAtiva — o ?tab= da URL (AC5)", () => {
   });
 
   it("nunca devolve uma aba que o menu não renderiza", () => {
-    for (const ctx of [LANCAMENTO_CAPTACAO_PAGA, PERPETUO, LANCAMENTO_SEM_CAPTACAO_PAGA, FORA_DA_CADEIA]) {
+    for (const ctx of [
+      LANCAMENTO_CAPTACAO_PAGA,
+      PERPETUO,
+      LANCAMENTO_SEM_CAPTACAO_PAGA,
+      FORA_DA_CADEIA,
+      CONVIDADO_NO_LANCAMENTO,
+      MOBILE,
+    ]) {
       const menu = montarMenuDeAbas(ctx);
       const existentes = abasDoMenu(menu).map((a) => a.value);
-      for (const pedido of [null, "meta-ads", "cadeia-cac", "panorama", "lixo", "analise-mvp"]) {
+      for (const pedido of [null, "meta-ads", "cadeia-cac", "panorama", "lixo", "analise-mvp", "criativos"]) {
         expect(existentes).toContain(resolverAbaAtiva(menu, pedido));
       }
     }
@@ -292,5 +327,60 @@ describe("contrato de URL (AC2)", () => {
       expect(aba.label).toBeTruthy();
       expect(aba.icon).toBeTruthy();
     }
+  });
+});
+
+describe("Story 18.114 — a aba Criativos em Dados (AC1, AC2, AC5, AC7)", () => {
+  const dadosDe = (ctx: ContextoDeAbas) => grupo(ctx, "dados").filhos.map((f) => f.value);
+
+  // (a) Mutação: pôr a aba no fim do grupo (`[...ABAS_DE_DADOS, CRIATIVOS]`).
+  it("(a) lançamento: Dados começa com Criativos, em qualquer etapa do menu", () => {
+    for (const ctx of [LANCAMENTO_CAPTACAO_PAGA, LANCAMENTO_SEM_CAPTACAO_PAGA, FORA_DA_CADEIA]) {
+      expect(dadosDe(ctx)).toEqual(["criativos", ...OITO_FONTES]);
+      expect(abaPadraoDoGrupo(grupo(ctx, "dados"))).toBe("criativos");
+    }
+    // Rótulo, ícone e cor da decisão 3 — os do cartão e da página da 18.113.
+    const aba = grupo(LANCAMENTO_CAPTACAO_PAGA, "dados").filhos[0];
+    expect(aba.label).toBe("Criativos");
+    expect(aba.icon).toBe(Images);
+    expect(aba.iconClassName).toBe("text-emerald-600");
+  });
+
+  // (b) Mutação: tirar a condição `launch` (a aba apareceria no mobile).
+  it("(b) perpétuo e mobile: sem Criativos; no perpétuo a Análise MVP segue em primeiro", () => {
+    expect(dadosDe(PERPETUO)).toEqual(["analise-mvp", ...OITO_FONTES]);
+    expect(dadosDe(MOBILE)).toEqual(OITO_FONTES);
+    for (const ctx of [PERPETUO, MOBILE]) {
+      expect(abasDoMenu(montarMenuDeAbas(ctx)).map((a) => a.value)).not.toContain("criativos");
+    }
+  });
+
+  // (c) Mutação: tirar a condição do convidado (passar um papel fixo à regra).
+  it("(c) convidado — e o papel ainda carregando — não tem a aba", () => {
+    expect(dadosDe(CONVIDADO_NO_LANCAMENTO)).toEqual(OITO_FONTES);
+    // `useUserRole` devolve `null` enquanto carrega: a aba não aparece nem por um instante.
+    expect(dadosDe({ ...LANCAMENTO_CAPTACAO_PAGA, papel: null })).toEqual(OITO_FONTES);
+  });
+
+  // (d) Mutação: um `value` diferente de "criativos" (quebra o contrato de URL).
+  it("(d) ?tab=criativos abre a aba no lançamento e cai no default no perpétuo e no convidado", () => {
+    const menu = montarMenuDeAbas(LANCAMENTO_CAPTACAO_PAGA);
+    expect(resolverAbaAtiva(menu, "criativos")).toBe("criativos");
+    expect(grupoDaAba(menu, "criativos")?.id).toBe("dados");
+    expect(resolverAbaAtiva(montarMenuDeAbas(PERPETUO), "criativos")).toBe(ABA_PADRAO);
+    expect(resolverAbaAtiva(montarMenuDeAbas(CONVIDADO_NO_LANCAMENTO), "criativos")).toBe(ABA_PADRAO);
+    expect(grupoDaAba(montarMenuDeAbas(PERPETUO), "criativos")).toBeNull();
+  });
+
+  // (e) Mutação: `unshift` no `ABAS_DE_DADOS` (vazaria para o convidado e o perpétuo e acumularia).
+  it("(e) ABAS_DE_DADOS não é mutado entre chamadas", () => {
+    const antes = dadosDe(CONVIDADO_NO_LANCAMENTO);
+    const l1 = dadosDe(LANCAMENTO_CAPTACAO_PAGA);
+    const l2 = dadosDe(LANCAMENTO_CAPTACAO_PAGA);
+    expect(l1).toEqual(l2);
+    expect(l2.filter((v) => v === "criativos")).toHaveLength(1);
+    expect(dadosDe(CONVIDADO_NO_LANCAMENTO)).toEqual(antes);
+    expect(dadosDe(PERPETUO)).toEqual(["analise-mvp", ...OITO_FONTES]);
+    expect(dadosDe(MOBILE)).toEqual(OITO_FONTES);
   });
 });
