@@ -6,6 +6,16 @@
   "bin": {
     "loyola-x-mcp": "./dist/index.js"
   },
+  "exports": {
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "default": "./dist/tools.js"
+    }
+  },
   "scripts": {
     "build": "node scripts/verificar-tools.mjs && tsc",
     "start": "node dist/index.js",

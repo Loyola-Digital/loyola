@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "build": "pnpm --filter=@loyola-x/shared build && tsc",
+    "build": "pnpm --filter=@loyola-x/shared build && pnpm --filter=@loyola-x/mcp build && tsc",
     "dev": "tsx watch src/server.ts",
     "lint": "eslint src/",
     "test": "vitest run",
@@ -27,7 +27,9 @@
     "@fastify/cors": "^11.2.0",
     "@fastify/multipart": "^9.4.0",
     "@fastify/rate-limit": "^10.3.0",
+    "@loyola-x/mcp": "workspace:*",
     "@loyola-x/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "apify-client": "^2.24.0",
     "dotenv": "^17.3.1",
     "drizzle-kit": "^0.31.9",
