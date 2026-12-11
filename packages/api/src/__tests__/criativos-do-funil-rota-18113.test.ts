@@ -115,6 +115,26 @@ const schemaComColuna: LeadScoringSchema = {
   precomputed_band_column: "faixa",
 };
 
+/** Uma venda do cache da Kiwify (`kiwify_sales`). */
+const kw = (saleId: string, productId: string, email: string, centavos: number, dia: string, utmContent: string, status = "paid") => ({
+  projectId: P,
+  productId,
+  offerId: null,
+  saleId,
+  status,
+  customerEmail: email,
+  brutoCentavos: centavos,
+  liquidoCentavos: centavos - 500,
+  paymentMethod: "pix",
+  utmSource: "meta",
+  utmMedium: "",
+  utmTerm: "",
+  utmContent,
+  aprovadaEm: new Date(`${dia}T12:00:00Z`),
+  criadaEm: new Date(`${dia}T11:00:00Z`),
+  productName: productId === "prod-ing" ? "Ingresso" : "Curso",
+});
+
 // Os contatos da fixture: nenhum pode aparecer na resposta (AC13 j).
 const PESSOAIS = [
   "ana@exemplo.test",
@@ -292,6 +312,8 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
         planilhasSemColunaDeData: [],
         vendasSemEmail: 1,
         linhasSemData: 0,
+        leadsDeOutrasOrigensPagas: 0,
+        planilhasSemUtmSource: [],
       },
       metaAtualizadoEm: "2025-11-30T10:00:00.000Z",
       _cache: { hit: false, computedAt: "2025-11-30T15:00:00.000Z" },
@@ -410,24 +432,6 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
       // O carrinho também enxerga o produto do ingresso: a mesma venda lida em duas etapas.
       { stageId: CARRINHO, fonteDeVendas: "kiwify", productIds: ["prod-ing", "prod-curso"], offerIds: [], startDate: null, endDate: null },
     ];
-    const kw = (saleId: string, productId: string, email: string, centavos: number, dia: string, utmContent: string) => ({
-      projectId: P,
-      productId,
-      offerId: null,
-      saleId,
-      status: "paid",
-      customerEmail: email,
-      brutoCentavos: centavos,
-      liquidoCentavos: centavos - 500,
-      paymentMethod: "pix",
-      utmSource: "meta",
-      utmMedium: "",
-      utmTerm: "",
-      utmContent,
-      aprovadaEm: new Date(`${dia}T12:00:00Z`),
-      criadaEm: new Date(`${dia}T11:00:00Z`),
-      productName: productId === "prod-ing" ? "Ingresso" : "Curso",
-    });
     banco.kiwify_sales = [
       kw("kw-1", "prod-ing", "caio@exemplo.test", 4700, "2025-11-03", Y),
       kw("kw-2", "prod-curso", "caio@exemplo.test", 99700, "2025-11-25", R),
@@ -444,6 +448,54 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
     expect(lidas).not.toContain("vendas-carr");
     expect(r.linhas.find((l: { chave: string }) => l.chave === "Imagem 7")).toMatchObject({ leads: 1, vendas: 1, faturamento: 1044 });
     expect(r.total).toMatchObject({ leads: 1, vendas: 1, faturamento: 1044 });
+  });
+
+  // Q3 e Q4 do @po. Mutações: deixar o reembolso da Kiwify contar como venda;
+  // não somar o `semEmail` da fonte Kiwify em `vendasSemEmail`.
+  it("Kiwify (Q3, Q4): o reembolso sai da venda; a venda sem e-mail entra no aviso", async () => {
+    banco.kiwify_stage_configs = [
+      { stageId: CARRINHO, fonteDeVendas: "kiwify", productIds: ["prod-curso"], offerIds: [], startDate: null, endDate: null },
+    ];
+    banco.kiwify_sales = [
+      kw("kw-2", "prod-curso", "ana@exemplo.test", 99700, "2025-11-25", R),
+      kw("kw-3", "prod-curso", "caio@exemplo.test", 99700, "2025-11-26", R, "refunded"),
+      kw("kw-4", "prod-curso", "", 99700, "2025-11-26", R),
+      kw("kw-5", "prod-curso", "", 99700, "2025-11-27", R),
+    ];
+    const r = await corpo();
+    expect(lidas).not.toContain("vendas-carr");
+    // Ana: ingresso (47) + curso (997). Caio: só o ingresso — o curso foi reembolsado.
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Vídeo 3")).toMatchObject({ vendas: 2, faturamento: 1091 });
+    expect(r.total).toMatchObject({ vendas: 3, faturamento: 1138 });
+    // As 2 da Kiwify sem e-mail; a planilha não tem nenhuma sem e-mail aqui.
+    expect(r.avisos.vendasSemEmail).toBe(2);
+  });
+
+  // Q1 do @po. Mutação: contar o lead do Google como cadastro (ele vira o primeiro
+  // cadastro do Caio e o leva para a Imagem 7), ou não contar quem ficou fora.
+  it("lead pago do Google (Q1): sai da seção, não disputa o primeiro cadastro, e as pessoas de fora entram no aviso", async () => {
+    planilhas.get("leads-g")!.rows.push(
+      ["02/11/2025", "caio@exemplo.test", "", Y, "google-ads"], // tem cadastro Meta (ingresso de 10/11)
+      ["03/11/2025", "gus@exemplo.test", "", X, "google-ads"], // só Google
+      ["04/11/2025", "GUS@exemplo.test ", "", X, "Google-Ads"], // a mesma pessoa
+      ["04/11/2025", "", "11 95555-4444", "", "google-ads"], // só Google, só telefone
+    );
+    const r = await corpo();
+    expect(r.avisos.leadsDeOutrasOrigensPagas).toBe(2);
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Vídeo 3")).toMatchObject({ leads: 3, vendas: 2 });
+    expect(r.linhas.find((l: { chave: string }) => l.chave === "Imagem 7")).toMatchObject({ leads: 0 });
+    expect(r.total.leads).toBe(4);
+    expect((await pedir()).body).not.toMatch(/gus@|95555|55554444/);
+  });
+
+  // Q5 do @po. Mutação: tirar o aviso (a planilha volta a contar 0 lead calada).
+  it("planilha de leads sem `utm_source` mapeado (Q5): conta 0 lead e entra no aviso pelo rótulo", async () => {
+    banco.funnel_spreadsheets[0].columnMapping = { date: "data", email: "e-mail", phone: "fone", utm_content: "content" };
+    const r = await corpo();
+    expect(r.avisos.planilhasSemUtmSource).toEqual(["Leads LP"]);
+    expect(r.avisos.etapasSemPlanilhaDeLeads).toEqual([]);
+    // Só os ingressos da Paga viram cadastro (Ana pelo Y, Caio pela cópia do X).
+    expect(r.total.leads).toBe(2);
   });
 
   // Mutação (A-3): seguir com leads parciais quando uma planilha falha.
@@ -489,7 +541,7 @@ describe("Story 18.113 — rota GET …/funnels/:funnelId/criativos", () => {
     await corpo();
     expect(banco.public_metrics_cache).toHaveLength(1);
     const [guardado] = banco.public_metrics_cache;
-    expect(guardado).toMatchObject({ projectId: P, scope: CRIATIVOS_DO_FUNIL_SCOPE, key: `${F}:2025-11-01:2025-11-30:v1` });
+    expect(guardado).toMatchObject({ projectId: P, scope: CRIATIVOS_DO_FUNIL_SCOPE, key: `${F}:2025-11-01:2025-11-30:v2` });
     expect(guardado.payload).not.toHaveProperty("_cache");
     lidas.length = 0;
     const hit = await corpo();

@@ -96,6 +96,17 @@ describe("Story 18.113 — chaveDoCriativo (AC2, AC13 n)", () => {
     expect(chaveDoCriativo("VÍDEO 3")).toBe("VÍDEO 3");
   });
 
+  // Q2 do @po. Mutação: tirar "copy" da expressão.
+  it("tira também o sufixo em inglês (Copy), em qualquer caixa", () => {
+    expect(chaveDoCriativo("Vídeo 3 - Copy")).toBe("Vídeo 3");
+    expect(chaveDoCriativo("Vídeo 3 - Copy 2")).toBe("Vídeo 3");
+    expect(chaveDoCriativo("Vídeo 3 (Copy)")).toBe("Vídeo 3");
+    expect(chaveDoCriativo("Vídeo 3 – COPY")).toBe("Vídeo 3");
+    expect(chaveDoCriativo("Vídeo 3 - Copy - Cópia")).toBe("Vídeo 3");
+    expect(chaveDoCriativo("Copywriting")).toBe("Copywriting");
+    expect(chaveDoCriativo("Anúncio copy")).toBe("Anúncio copy");
+  });
+
   it("não tira 'cópia' no meio nem sem separador", () => {
     expect(chaveDoCriativo("Cópia do roteiro")).toBe("Cópia do roteiro");
     expect(chaveDoCriativo("Anúncio de cópia")).toBe("Anúncio de cópia");
@@ -487,6 +498,26 @@ describe("Story 18.113 — contarCriativosDoFunil", () => {
     expect(r.total.faturamento).toBeNull();
     expect(r.naoIdentificado.faturamento).toBeNull();
     expect(r.linhas.every((l) => l.faturamento === null)).toBe(true);
+  });
+
+  // Q1 do @po. Mutação: contar quem tem cadastro Meta, ou contar a mesma pessoa duas vezes.
+  it("lead pago de outra origem: conta só as pessoas sem cadastro Meta, uma vez cada", () => {
+    const r = contarCriativosDoFunil(
+      entrada({
+        cadastros: [lead(GRATUITA, "2025-11-02", { email: "ana@exemplo.test", telefone: "11 98888-7777" }, X)],
+        leadsDeOutrasOrigens: [
+          { email: "ana@exemplo.test", telefone: "" }, // tem cadastro Meta
+          { email: "", telefone: "11 98888-7777" }, // a Ana, pelo telefone
+          { email: "gus@exemplo.test", telefone: "11 95555-4444" },
+          { email: "", telefone: "(11) 95555-4444" }, // o Gus, pelo telefone
+          { email: "GUS@exemplo.test", telefone: "" },
+          { email: "", telefone: "" }, // sem contato: uma pessoa
+        ],
+      }),
+    );
+    expect(r.leadsDeOutrasOrigensPagas).toBe(2);
+    expect(r.pessoas).toBe(1);
+    expect(r.total.leads).toBe(1);
   });
 
   it("venda sem e-mail fica fora e é contada", () => {

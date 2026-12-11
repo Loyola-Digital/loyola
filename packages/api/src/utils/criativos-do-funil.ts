@@ -33,6 +33,10 @@
  * 8. **Venda → criativo** (decisão 9): o comprador vai para o criativo do primeiro
  *    cadastro dele (o `co=` da venda não decide); sem cadastro, "não identificado".
  *    Vendas = compradores únicos; faturamento = todas as vendas válidas dele.
+ * 9. **Lead pago de outra origem** (Q1 do @po): o lead pago que não é da Meta
+ *    (ex.: `google-ads`) não entra em `cadastros` e não disputa o primeiro
+ *    cadastro. A conta só diz quantas dessas pessoas ficaram fora da seção (as
+ *    que não têm cadastro Meta na janela), pelo mesmo casamento de pessoa.
  *
  * Função pura: sem banco, sem planilha, sem relógio. Recebe as linhas JÁ na
  * janela. Nenhum dado pessoal sai daqui.
@@ -103,6 +107,11 @@ export interface EntradaDosCriativosDoFunil {
   pesquisas: readonly PesquisaDaEtapa[];
   /** Alguma pesquisa falhou: nenhuma faixa conta. */
   pesquisaFalhou: boolean;
+  /**
+   * Q1 do @po: os contatos dos leads pagos de origem que não é a Meta. Não são
+   * cadastros; servem só para contar quantas pessoas ficaram fora da seção.
+   */
+  leadsDeOutrasOrigens?: readonly { email: string; telefone: string }[];
 }
 
 export interface ContaDosCriativosDoFunil {
@@ -113,6 +122,8 @@ export interface ContaDosCriativosDoFunil {
   vendasSemEmail: number;
   /** Pessoas distintas com cadastro (AC8: a soma dos Leads de todas as linhas). */
   pessoas: number;
+  /** Q1: pessoas distintas com lead pago de outra origem e sem cadastro Meta. */
+  leadsDeOutrasOrigensPagas: number;
 }
 
 /** Tolerância da conciliação do gasto (AC8). */
@@ -269,6 +280,22 @@ export function contarCriativosDoFunil(e: EntradaDosCriativosDoFunil): ContaDosC
     if (!p.primeiroIdentificado && c.chave) p.primeiroIdentificado = c;
   }
 
+  // ── 9. Lead pago de outra origem: só a contagem de quem ficou fora ──
+  const outros = e.leadsDeOutrasOrigens ?? [];
+  const emailDoTelefoneComOutros = new Map(emailDoTelefone);
+  for (const o of outros) {
+    const email = normalizarEmail(o.email);
+    const tel = phoneTail(o.telefone);
+    if (email && tel && !emailDoTelefoneComOutros.has(tel)) emailDoTelefoneComOutros.set(tel, email);
+  }
+  const foraDaSecao = new Set<string>();
+  outros.forEach((o, j) => {
+    const tel = phoneTail(o.telefone);
+    const email = normalizarEmail(o.email) || (tel ? (emailDoTelefoneComOutros.get(tel) ?? "") : "");
+    if (email ? pessoaPorChave.has(`e:${email}`) : tel ? pessoaPorChave.has(`t:${tel}`) : false) return;
+    foraDaSecao.add(email ? `e:${email}` : tel ? `t:${tel}` : `l:${j}`);
+  });
+
   // ── 7. Faixa ────────────────────────────────────────────────
   const faixaDaPessoa: (ColunaDaFaixa | null)[] = pessoas.map(() => null);
   if (!e.pesquisaFalhou && e.pesquisas.length > 0) {
@@ -369,5 +396,6 @@ export function contarCriativosDoFunil(e: EntradaDosCriativosDoFunil): ContaDosC
     },
     vendasSemEmail,
     pessoas: pessoas.length,
+    leadsDeOutrasOrigensPagas: foraDaSecao.size,
   };
 }

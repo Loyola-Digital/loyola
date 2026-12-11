@@ -103,10 +103,24 @@ export interface CriativosDoFunilResposta {
     etapasComFalhaNaPesquisa: EtapaDoAviso[];
     /** Planilhas sem coluna de data utilizável (não recortadas pela janela). */
     planilhasSemColunaDeData: string[];
-    /** Vendas válidas do período sem e-mail (fora da seção, AC10). */
+    /**
+     * Vendas válidas do período sem e-mail (fora da seção, AC10), mais as vendas
+     * sem e-mail que a fonte Kiwify descartou (`semEmail`, Q4 do @po).
+     */
     vendasSemEmail: number;
     /** Linhas descartadas por data ilegível. */
     linhasSemData: number;
+    /**
+     * Q1 do @po: pessoas com lead pago de origem que não é a Meta (ex.:
+     * `google-ads`) e nenhum cadastro Meta na janela. Ficam fora da seção (ela
+     * é só Meta) e não disputam o primeiro cadastro; a metodologia mostra o número.
+     */
+    leadsDeOutrasOrigensPagas: number;
+    /**
+     * Q5 do @po: planilhas de leads sem a coluna `utm_source` mapeada (rótulo).
+     * Sem ela nenhum lead é pago (18.89), então a planilha conta 0 lead aqui.
+     */
+    planilhasSemUtmSource: string[];
   };
   /** Quando o sync da Meta terminou pela última vez (ISO), `null` = nunca. */
   metaAtualizadoEm: string | null;

@@ -17,6 +17,14 @@
  *   a conta segue em segundo plano e grava o cache (503 `calculando`).
  * - Cache `criativos-do-funil` de 2 h, chave com a janela já resolvida.
  *
+ * Respostas do @po às questões da fatia API (story, "Validação do PO"):
+ * - Q1: lead pago que não é da Meta (`google-ads`) sai da seção; só a contagem
+ *   de pessoas vai para `avisos.leadsDeOutrasOrigensPagas`.
+ * - Q3: da fonte Kiwify, só a venda paga entra (o reembolso sai). A planilha
+ *   segue a leitura de `creative-sales-metrics.ts`, sem coluna de status.
+ * - Q4: o `semEmail` da fonte Kiwify soma em `avisos.vendasSemEmail`.
+ * - Q5: planilha de leads sem `utm_source` mapeado → `avisos.planilhasSemUtmSource`.
+ *
  * Nenhum e-mail, telefone ou nome de pessoa sai daqui nem vai para o cache.
  */
 import { z } from "zod";
@@ -24,6 +32,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import fp from "fastify-plugin";
 import {
   ehCaptacaoPaga,
+  ehOrigemMetaDeLead,
   ehOrigemPagaDeLead,
   inicioDaJanela,
   shiftDayKey,
@@ -39,6 +48,7 @@ import { getCampaignDailySpendFromDb } from "../services/meta-db-source.js";
 import { getProjectMetaFreshness } from "../services/meta-sync-state.js";
 import { getAllMetaAccountsForProject } from "../services/traffic-analytics.js";
 import { fontesDeVendaDaEtapa, type FonteDeVendas } from "../services/kiwify-vendas-cache.js";
+import { classifyRefundStatus, isRevenueBucket } from "../services/sales-status.js";
 import { respostasComFaixaDaEtapa, type RespostasComFaixaDaEtapa } from "./lead-scoring.js";
 import {
   CRIATIVOS_DO_FUNIL_SCOPE,
@@ -145,6 +155,8 @@ function respostaVazia(
       planilhasSemColunaDeData: [],
       vendasSemEmail: 0,
       linhasSemData: 0,
+      leadsDeOutrasOrigensPagas: 0,
+      planilhasSemUtmSource: [],
     },
     metaAtualizadoEm,
     _cache: { hit: false, computedAt: new Date().toISOString() },
@@ -317,6 +329,8 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
         planilhasSemColunaDeData: [],
         vendasSemEmail: 0,
         linhasSemData: 0,
+        leadsDeOutrasOrigensPagas: 0,
+        planilhasSemUtmSource: [],
       };
       const etapasSemLeads: EtapaDoAviso[] = [];
       etapasDeLeads.forEach((e, i) => {
@@ -327,7 +341,7 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
       // Depois, as leituras externas, no máximo 4 ao mesmo tempo, cada uma
       // compactada na hora (as linhas brutas não passam daqui).
       type Leitura =
-        | { tipo: "leads"; etapa: string; cadastros: CadastroDoFunil[] }
+        | { tipo: "leads"; etapa: string; cadastros: CadastroDoFunil[]; outros: { email: string; telefone: string }[] }
         | { tipo: "vendas"; etapa: string; vendas: VendaDoFunil[] }
         | { tipo: "pesquisa"; etapa: { id: string; nome: string; ordem: number }; leitura: RespostasComFaixaDaEtapa };
       const tarefas: { etapa: string; tipo: Leitura["tipo"]; rodar: () => Promise<Leitura> }[] = [];
@@ -353,10 +367,16 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
               const [iData, iEmail, iTel, iOrigem, iConteudo] = ["date", "email", "phone", "utm_source", "utm_content"].map(col);
               const celula = (row: string[], c: number) => (c >= 0 ? (row[c] ?? "").trim() : "");
               const cadastros: CadastroDoFunil[] = [];
+              const outros: { email: string; telefone: string }[] = [];
               // 18.89: sem a coluna de origem nenhum lead é pago (a regra do Top Criativos).
               if (iOrigem >= 0) {
                 recortar(unida.rows, iData, planilha.label).forEach((row, j) => {
                   if (!ehOrigemPagaDeLead(row[iOrigem])) return;
+                  // Q1: a seção é só Meta. O lead pago de outra origem não é cadastro aqui.
+                  if (!ehOrigemMetaDeLead(row[iOrigem])) {
+                    outros.push({ email: celula(row, iEmail), telefone: celula(row, iTel) });
+                    return;
+                  }
                   cadastros.push({
                     etapaId: etapa.id,
                     ordemDaEtapa: etapa.ordem,
@@ -368,10 +388,12 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
                   });
                 });
               } else {
+                // Q5: nunca zero calado — a planilha sem origem entra no aviso.
+                avisos.planilhasSemUtmSource.push(planilha.label);
                 recortar(unida.rows, iData, planilha.label);
               }
               log({ etapa: etapa.name, fonte: planilha.label, linhas: unida.rows.length, ms: Date.now() - t0 });
-              return { tipo: "leads", etapa: etapa.name, cadastros };
+              return { tipo: "leads", etapa: etapa.name, cadastros, outros };
             },
           });
         });
@@ -395,12 +417,18 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
                 product: findCol(h, mapa.productName),
                 data: findCol(h, mapa.dataVenda),
                 conteudo: findCol(h, mapa.utm_content),
+                status: findCol(h, mapa.status),
               };
               const ehIngresso = ehCaptacaoPaga(etapa.stageType) && fonte.subtype === "capture";
               const rotulo = fonte.dados ? `Kiwify (${etapa.name})` : `${fonte.spreadsheetName} › ${fonte.sheetName}`;
-              const vendas: VendaDoFunil[] = recortar(dados.rows ?? [], idx.data, rotulo).map((row, j) => {
+              // Q3: da Kiwify só a venda paga entra — o reembolso (e o estorno) sai. A
+              // fonte já tirou recusada e aguardando pagamento (`naoSaoVenda`).
+              const ehVendaPaga = (row: string[]) =>
+                !fonte.dados || idx.status < 0 || isRevenueBucket(classifyRefundStatus(row[idx.status], true));
+              const vendas: VendaDoFunil[] = recortar(dados.rows ?? [], idx.data, rotulo).flatMap((row, j) => {
+                if (!ehVendaPaga(row)) return [];
                 const retry = chaveDeRetryDaVenda(row, idx, j);
-                return {
+                return [{
                   etapaId: etapa.id,
                   ordemDaEtapa: etapa.ordem,
                   ordemNaEtapa: indiceDaFonte * LINHAS_POR_PLANILHA + j,
@@ -411,7 +439,7 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
                   chaveDeRetry: retry.startsWith("tx|") ? retry : `${fonte.id}|${retry}`,
                   conteudo: idx.conteudo >= 0 ? utmContentEfetivo(row[idx.conteudo] ?? "") : "",
                   ehIngressoDaPaga: ehIngresso,
-                };
+                }];
               });
               log({ etapa: etapa.name, fonte: rotulo, linhas: dados.rows?.length ?? 0, ms: Date.now() - t0 });
               return { tipo: "vendas", etapa: etapa.name, vendas };
@@ -442,6 +470,7 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
       );
 
       const cadastros: CadastroDoFunil[] = [];
+      const leadsDeOutrasOrigens: { email: string; telefone: string }[] = [];
       const vendas: VendaDoFunil[] = [];
       const pesquisas: PesquisaDaEtapa[] = [];
       let temLeadScoring = false;
@@ -452,8 +481,10 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
           throw new FalhaDeLeitura(tarefas[i].etapa, r.reason);
         }
         const v = r.value;
-        if (v.tipo === "leads") cadastros.push(...v.cadastros);
-        else if (v.tipo === "vendas") vendas.push(...v.vendas);
+        if (v.tipo === "leads") {
+          cadastros.push(...v.cadastros);
+          leadsDeOutrasOrigens.push(...v.outros);
+        } else if (v.tipo === "vendas") vendas.push(...v.vendas);
         else if (v.leitura.configurado) {
           temLeadScoring = true;
           if ("erro" in v.leitura) {
@@ -480,8 +511,13 @@ export default fp(async function criativosDoFunilRoutes(fastify, opts: OpcoesDaR
         temVendas,
         pesquisas,
         pesquisaFalhou: avisos.etapasComFalhaNaPesquisa.length > 0,
+        leadsDeOutrasOrigens,
       });
-      avisos.vendasSemEmail = conta.vendasSemEmail;
+      // Q4: a venda da Kiwify sem e-mail é descartada pela fonte (`semEmail`), antes
+      // de chegar às linhas — soma aqui, junto com as da planilha.
+      const semEmailDaKiwify = fontesPorEtapa.flat().reduce((s, f) => s + (f.semEmail ?? 0), 0);
+      avisos.vendasSemEmail = conta.vendasSemEmail + semEmailDaKiwify;
+      avisos.leadsDeOutrasOrigensPagas = conta.leadsDeOutrasOrigensPagas;
       if (!conta.conciliacao.fecha) {
         fastify.log.warn(
           { funnelId, inicio, fim: hoje, ...conta.conciliacao },

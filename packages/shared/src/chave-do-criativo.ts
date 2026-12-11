@@ -14,8 +14,10 @@
  * - `trim` nas pontas;
  * - espaços internos repetidos viram um;
  * - sai o sufixo de duplicação no fim do nome: " — Cópia", " - Cópia",
- *   " - Cópia 2", " (Cópia)", com ou sem acento, em qualquer caixa. Uma cópia de
- *   cópia ("X - Cópia - Cópia") perde os dois sufixos: é o mesmo criativo;
+ *   " - Cópia 2", " (Cópia)", com ou sem acento, em qualquer caixa — e o mesmo
+ *   em inglês, " - Copy", " - Copy 2", " (Copy)" (o Gerenciador em inglês; Q2 do
+ *   @po). Uma cópia de cópia ("X - Cópia - Cópia") perde os dois sufixos: é o
+ *   mesmo criativo;
  * - **a caixa do resto do nome é mantida**, como no agrupamento da galeria
  *   (`aggregateCreativesByName`, que esta story não muda).
  *
@@ -31,11 +33,11 @@
 
 /**
  * Um sufixo de cópia no FIM do nome, sempre com separador: hífen, meia-risca
- * ou travessão antes de "Cópia", ou "Cópia" entre parênteses. Sem a âncora,
- * "Cópia do roteiro" no meio do nome sumiria; sem o separador, "Anúncio de
- * cópia" perderia a última palavra. O número depois de "Cópia" é opcional.
+ * ou travessão antes de "Cópia"/"Copy", ou a palavra entre parênteses. Sem a
+ * âncora, "Cópia do roteiro" no meio do nome sumiria; sem o separador,
+ * "Anúncio de cópia" perderia a última palavra. O número depois é opcional.
  */
-const SUFIXO_DE_COPIA = /\s*(?:[-–—]\s*c[oó]pia(?:\s+\d+)?|\(\s*c[oó]pia(?:\s+\d+)?\s*\))\s*$/iu;
+const SUFIXO_DE_COPIA = /\s*(?:[-–—]\s*(?:c[oó]pia|copy)(?:\s+\d+)?|\(\s*(?:c[oó]pia|copy)(?:\s+\d+)?\s*\))\s*$/iu;
 
 /**
  * A chave do criativo a partir do nome do anúncio. Vazio só quando o nome é

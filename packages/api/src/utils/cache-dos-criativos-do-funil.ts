@@ -22,8 +22,11 @@ export const CRIATIVOS_DO_FUNIL_SCOPE = "criativos-do-funil";
  * mesma lição da `v10` da 18.83/18.107).
  *
  * `v1` (Story 18.113) = a primeira resposta.
+ * `v2` (Story 18.113, Q1–Q5 do @po) = lead pago que não é da Meta sai da seção,
+ * "Copy" sai do nome, reembolso da Kiwify sai, e os avisos
+ * `leadsDeOutrasOrigensPagas`/`planilhasSemUtmSource` entram no payload.
  */
-export const VERSAO_DO_CACHE_CRIATIVOS_DO_FUNIL = "v1";
+export const VERSAO_DO_CACHE_CRIATIVOS_DO_FUNIL = "v2";
 
 /** TTL da resposta guardada: 2 h, o mesmo da creative-performance. */
 export const TTL_DO_CACHE_CRIATIVOS_DO_FUNIL_MS = 2 * 60 * 60 * 1000;

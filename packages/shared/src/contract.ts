@@ -853,7 +853,8 @@
 // primeiroDiaComGasto, motivo, linhas: { chave, nome, adIdRepresentante, anuncios,
 // campanhas, investimento, leads, leadsComFaixa, leadsAB, vendas, faturamento }[],
 // naoIdentificado, total, conciliacao, fontes, avisos, metaAtualizadoEm, _cache }`
-// (tipo em `shared/src/criativos-do-funil.ts`). Só somas: o CPL, o ROAS e o %
+// (tipo em `shared/src/criativos-do-funil.ts`; `avisos` inclui
+// `leadsDeOutrasOrigensPagas` e `planilhasSemUtmSource`, Q1/Q5 do @po). Só somas: o CPL, o ROAS e o %
 // A+B são da web. O investimento já vem com o imposto da Meta por dia: a web não
 // reaplica. `503 { motivo: "calculando" }` quando a conta passa de 30 s (segue em
 // segundo plano) e `503 { motivo: "falha_leitura", fonte }` quando uma planilha de
