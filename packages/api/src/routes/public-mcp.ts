@@ -50,10 +50,10 @@ export default fp(async function publicMcpRoutes(fastify) {
       // O plugin de API key já validou a chave. O que falta aqui é o valor
       // bruto, que é o que o loopback precisa repassar.
       if (!apiKey) {
-        return reply
-          .code(401)
-          .header("WWW-Authenticate", 'Bearer realm="loyola-x"')
-          .send({ error: "API key ausente", code: "API_KEY_MISSING" });
+        // Sem `WWW-Authenticate` — ver o comentário no `api-key-auth.ts`: o
+        // desafio Bearer manda o conector da Claude procurar OAuth que não
+        // existe aqui.
+        return reply.code(401).send({ error: "API key ausente", code: "API_KEY_MISSING" });
       }
 
       const server = new McpServer(SERVIDOR);
