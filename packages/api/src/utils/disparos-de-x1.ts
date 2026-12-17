@@ -19,7 +19,9 @@
  *    com zeros não é informação.
  * 6. **Hífen não existe em nome de modelo.** A chave da etapa é `dg-pg06` e o
  *    modelo é `dgpg06_...`; o casamento por nome apaga os separadores dos dois
- *    lados (`modeloCasaComAEtapa`), senão nada casa nunca.
+ *    lados (`modeloCasaComAEtapa`), senão nada casa nunca. E o sufixo de fase
+ *    (`vendas-principal`) não entra nesse casamento: é rótulo de campanha da
+ *    Meta, não de modelo de WhatsApp. Ver `modeloCasaComAEtapa`.
  */
 
 import { campanhaCasaComAEtapa, type ChaveDaEtapa } from "../services/funnel-match-code.js";
@@ -99,12 +101,29 @@ function semSeparadores(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** Mesma regra de `campanhaCasaComAEtapa`, cega a hífen e underscore. Pura. */
+/**
+ * O modelo casa com a etapa? Só o código do funil, cego a hífen e underscore.
+ *
+ * **O sufixo de fase é ignorado de propósito.** `leads`, `vendas-captacao` e
+ * `vendas-principal` saem de `resolveStagePhaseSuffix`, que os deriva do NOME DA
+ * ETAPA para recortar campanha da Meta — não são convenção de nome de modelo de
+ * WhatsApp, e nenhum dos 106 modelos da conta carrega um. Exigi-los aqui
+ * garantia de tabela vazia em toda etapa de lançamento sem código próprio: era
+ * por isso que a Vendas do `dg-pg06-dez-26` ficava em branco com 1.602 envios na
+ * conta, enquanto a Captação Paga (que tem `match_code` cadastrado, logo
+ * `sufixo: null`) listava os 6 disparos.
+ *
+ * Então a etapa lista os disparos do FUNIL e quem configurou escolhe: para
+ * recortar, basta um `match_code` mais específico na etapa (`dgpg06_x1rc`), que
+ * vira a chave completa. O caminho por `utm_campaign` continua em
+ * `campanhaCasaComAEtapa`, com o sufixo valendo — lá o nome é de campanha da
+ * Meta, e é lá que o sufixo existe.
+ *
+ * Pura.
+ */
 export function modeloCasaComAEtapa(nome: string, chave: ChaveDaEtapa): boolean {
   if (!chave.codigo) return false;
-  const n = semSeparadores(nome);
-  if (!n.includes(semSeparadores(chave.codigo))) return false;
-  return chave.sufixo ? n.includes(semSeparadores(chave.sufixo)) : true;
+  return semSeparadores(nome).includes(semSeparadores(chave.codigo));
 }
 
 function normalizar(termo: string | null | undefined): string | null {

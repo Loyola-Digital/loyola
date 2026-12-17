@@ -43,8 +43,11 @@ export const X1_SCOPE = "x1";
  * v2: o analítico passou a seguir a paginação dos `data_points` (ver
  * `PONTOS_POR_PAGINA`). Sem subir a versão, as 2h de cache serviriam o
  * "sem-disparo" errado depois do deploy.
+ *
+ * v3: o casamento por nome de modelo parou de exigir o sufixo de fase (ver
+ * `modeloCasaComAEtapa`) — a etapa de Vendas tinha um "sem-disparo" em cache.
  */
-export const VERSAO_DO_CACHE_X1 = "v2";
+export const VERSAO_DO_CACHE_X1 = "v3";
 
 export function chaveDoCacheDeX1(stageId: string, days: number): string {
   return `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;
