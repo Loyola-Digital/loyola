@@ -12,12 +12,17 @@
  * 2. Venda `null` é "—" com o motivo no hover, nunca 0. A maioria dos modelos da
  *    conta não tem botão de link, e zero diria que o disparo não vendeu.
  *
+ * 3. A tabela lista os disparos do FUNIL (nome de modelo não carrega a fase da
+ *    etapa), então cada linha tem o botão de tirar da etapa. O que foi tirado
+ *    some da tabela e dos totais, e fica no painel de ocultos para voltar.
+ *
  * O custo vem na moeda da conta de WhatsApp (USD) porque não há câmbio
  * configurado no projeto.
  */
 
-import { AlertTriangle, MessageCircle, Users } from "lucide-react";
+import { AlertTriangle, EyeOff, MessageCircle, RotateCcw, Tag, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -30,9 +35,11 @@ import {
 } from "@/components/ui/table";
 import {
   useDisparosDeX1,
+  type DisparoOculto,
   type LinhaDeDisparo,
   type MotivoSemVenda,
 } from "@/lib/hooks/use-disparos-de-x1";
+import { useFunnelStage, useUpdateStage } from "@/lib/hooks/use-funnel-stages";
 
 const MOTIVO: Record<MotivoSemVenda, string> = {
   "sem-botao": "O modelo não tem botão de link — não há utm para casar a venda.",
@@ -42,12 +49,14 @@ const MOTIVO: Record<MotivoSemVenda, string> = {
   "sem-coluna-de-termo": "A planilha de vendas não tem coluna de utm_term.",
 };
 
-const VAZIO: Record<"sem-codigo" | "sem-credencial" | "sem-disparo", string> = {
+const VAZIO: Record<"sem-codigo" | "sem-credencial" | "sem-disparo" | "tudo-oculto", string> = {
   "sem-codigo":
     "Esta etapa não tem código de match. Preencha o código da etapa para ela saber quais disparos são dela.",
   "sem-credencial":
     "Nenhuma conta de WhatsApp vinculada a esta empresa. Cadastre em Ajustes → Tráfego.",
   "sem-disparo": "Nenhum disparo desta etapa teve envio no período.",
+  "tudo-oculto":
+    "Todos os disparos desta etapa foram escondidos. Devolva algum abaixo para a tabela voltar.",
 };
 
 function numero(n: number): string {
@@ -82,7 +91,16 @@ function Ausente({ motivo }: { motivo: string }) {
   );
 }
 
-function Linha({ l, sigla }: { l: LinhaDeDisparo; sigla: string }) {
+function Linha({
+  l,
+  sigla,
+  onOcultar,
+}: {
+  l: LinhaDeDisparo;
+  sigla: string;
+  /** `null` = quem está vendo não pode mexer na etapa. */
+  onOcultar: (() => void) | null;
+}) {
   const motivo = l.semVenda ? MOTIVO[l.semVenda] : null;
   const dividido = l.termoCompartilhadoCom > 1;
 
@@ -97,7 +115,16 @@ function Linha({ l, sigla }: { l: LinhaDeDisparo; sigla: string }) {
             <span className="text-[11px] text-muted-foreground">{l.botao}</span>
           )}
           {l.utmTerm && (
-            <Badge variant="outline" className="text-[10px]">
+            <Badge
+              variant="outline"
+              className="gap-1 text-[10px]"
+              title={
+                l.termoPeloNome
+                  ? `O termo "${l.utmTerm}" foi lido do NOME deste modelo, não do link: ele não tem botão de URL. A venda casa porque a planilha traz o mesmo utm_term.`
+                  : `utm_term do destino do botão: ${l.utmTerm}`
+              }
+            >
+              {l.termoPeloNome && <Tag className="h-3 w-3" />}
               {l.utmTerm}
             </Badge>
           )}
@@ -162,20 +189,104 @@ function Linha({ l, sigla }: { l: LinhaDeDisparo; sigla: string }) {
           moeda(l.custoPorVenda, sigla)
         )}
       </TableCell>
+      <TableCell className="w-10 text-right">
+        {onOcultar && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            title="Tirar este disparo desta etapa (dá para devolver depois)"
+            onClick={onOcultar}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+            <span className="sr-only">Tirar {l.nome} desta etapa</span>
+          </Button>
+        )}
+      </TableCell>
     </TableRow>
   );
 }
 
+/** Os disparos tirados da etapa, com o botão de devolver cada um. */
+function PainelDeOcultos({
+  ocultos,
+  onDevolver,
+  onDevolverTodos,
+}: {
+  ocultos: DisparoOculto[];
+  onDevolver: ((templateId: string) => void) | null;
+  onDevolverTodos: (() => void) | null;
+}) {
+  if (ocultos.length === 0) return null;
+  return (
+    <div className="rounded-2xl border border-dashed border-border/50 bg-muted/20 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <EyeOff className="h-3.5 w-3.5" />
+          {ocultos.length} disparo(s) fora desta etapa — não entram nos totais
+        </p>
+        {onDevolverTodos && (
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onDevolverTodos}>
+            <RotateCcw className="mr-1 h-3 w-3" />
+            Devolver todos
+          </Button>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {ocultos.map((o) => (
+          <button
+            key={o.templateId}
+            type="button"
+            disabled={!onDevolver}
+            onClick={() => onDevolver?.(o.templateId)}
+            title={`Devolver este disparo para a tabela (${numero(o.enviadas)} enviadas)`}
+            className="group flex items-center gap-1.5 rounded-full border border-border/50 bg-background px-2.5 py-1 text-[11px] text-muted-foreground transition-colors enabled:hover:border-border enabled:hover:text-foreground disabled:cursor-default"
+          >
+            <span className="max-w-[220px] truncate">{o.nome}</span>
+            <span className="tabular-nums opacity-60">{numero(o.enviadas)}</span>
+            {onDevolver && <RotateCcw className="h-3 w-3 opacity-0 group-hover:opacity-100" />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function X1DisparosTable({
+  projectId,
   funnelId,
   stageId,
   days = 30,
 }: {
+  projectId: string;
   funnelId: string;
   stageId: string;
   days?: number;
 }) {
   const { data, isLoading, error } = useDisparosDeX1({ funnelId, stageId, days });
+  // A lista COMPLETA de ocultos vem da ETAPA, não de `data.ocultos`: aquela só
+  // traz os que casam com esta etapa hoje, e gravar a partir dela apagaria em
+  // silêncio o que foi escondido antes de o código da etapa mudar.
+  const { data: stage } = useFunnelStage(projectId, funnelId, stageId);
+  const updateStage = useUpdateStage(projectId, funnelId, stageId);
+  const ocultosDaEtapa = stage?.x1Ocultos ?? [];
+
+  const salvar = (lista: string[]) => updateStage.mutate({ x1Ocultos: lista });
+  // Sem a etapa carregada não dá para gravar sem risco de apagar o que já existe.
+  const podeMexer = Boolean(stage) && !updateStage.isPending;
+  const ocultar = podeMexer
+    ? (templateId: string) => salvar([...ocultosDaEtapa, templateId])
+    : null;
+  const devolver = podeMexer
+    ? (templateId: string) => salvar(ocultosDaEtapa.filter((id) => id !== templateId))
+    : null;
+  const devolverTodos =
+    podeMexer && data?.ocultos.length
+      ? () => {
+          const devolvidos = new Set(data.ocultos.map((o) => o.templateId));
+          salvar(ocultosDaEtapa.filter((id) => !devolvidos.has(id)));
+        }
+      : null;
 
   if (isLoading) {
     return (
@@ -204,12 +315,19 @@ export function X1DisparosTable({
 
   if (data.vazio) {
     return (
-      <div className="rounded-2xl border border-border/30 bg-card/60 p-8 text-center">
-        <MessageCircle className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-        <p className="font-medium">Nenhum disparo para mostrar</p>
-        <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-          {VAZIO[data.vazio]}
-        </p>
+      <div className="space-y-3">
+        <div className="rounded-2xl border border-border/30 bg-card/60 p-8 text-center">
+          <MessageCircle className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+          <p className="font-medium">Nenhum disparo para mostrar</p>
+          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+            {VAZIO[data.vazio]}
+          </p>
+        </div>
+        <PainelDeOcultos
+          ocultos={data.ocultos}
+          onDevolver={devolver}
+          onDevolverTodos={devolverTodos}
+        />
       </div>
     );
   }
@@ -245,11 +363,17 @@ export function X1DisparosTable({
               <TableHead className="text-right">Vendas</TableHead>
               <TableHead className="text-right">Faturamento</TableHead>
               <TableHead className="text-right">Custo/venda</TableHead>
+              <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {data.linhas.map((l) => (
-              <Linha key={l.templateId} l={l} sigla={sigla} />
+              <Linha
+                key={l.templateId}
+                l={l}
+                sigla={sigla}
+                onOcultar={ocultar ? () => ocultar(l.templateId) : null}
+              />
             ))}
           </TableBody>
           <TableFooter>
@@ -281,16 +405,25 @@ export function X1DisparosTable({
                 )}
               </TableCell>
               <TableCell />
+              <TableCell />
             </TableRow>
           </TableFooter>
         </Table>
       </div>
 
+      <PainelDeOcultos
+        ocultos={data.ocultos}
+        onDevolver={devolver}
+        onDevolverTodos={devolverTodos}
+      />
+
       <p className="text-[11px] leading-snug text-muted-foreground">
         O custo vem da Meta em <strong>{sigla}</strong>; o faturamento, da planilha de
         vendas em R$. A venda é casada pelo <code>utm_term</code>, que identifica o{" "}
         <strong>público</strong> e não o disparo — por isso o total conta cada venda uma
-        vez, e não é a soma da coluna quando há termo dividido.
+        vez, e não é a soma da coluna quando há termo dividido. O selo{" "}
+        <Tag className="inline h-3 w-3 align-text-top" /> marca o termo lido do{" "}
+        <strong>nome do modelo</strong>, para os disparos sem botão de link.
       </p>
     </div>
   );

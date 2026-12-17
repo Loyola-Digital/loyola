@@ -1222,6 +1222,15 @@ export const funnelStages = pgTable(
       .notNull()
       .default({})
       .$type<Record<string, string>>(),
+    // Story 50.3: disparos de X1 que esta etapa NÃO mostra. Lista de
+    // `template_id` da Meta.
+    //
+    // A aba lista os disparos do funil inteiro, porque nome de modelo de
+    // WhatsApp não carrega a fase (ver `modeloCasaComAEtapa`): a etapa de Vendas
+    // e a de Captação Paga recebem o mesmo conjunto. É aqui que quem configurou
+    // tira da tabela o que não é da etapa — e por etapa, já que o mesmo disparo
+    // pode ser da Captação sem ser da Vendas.
+    x1Ocultos: jsonb("x1_ocultos").notNull().default([]).$type<string[]>(),
     // GA4 (Epic 37): filtro de página desta etapa (substring de
     // landingPagePlusQueryString) usado no runReport da GA4 Data API. A property
     // GA4 e o token ficam em ga4_connections (por projeto); cada etapa só escolhe

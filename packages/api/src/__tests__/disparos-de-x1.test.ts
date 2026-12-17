@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { modeloCasaComAEtapa, montarDisparos } from "../utils/disparos-de-x1.js";
+import {
+  modeloCasaComAEtapa,
+  montarDisparos,
+  termoNoNomeDoModelo,
+} from "../utils/disparos-de-x1.js";
 import type { ChaveDaEtapa } from "../services/funnel-match-code.js";
 
 const CHAVE: ChaveDaEtapa = { codigo: "dgpg05", sufixo: null, origem: "etapa" };
@@ -71,6 +75,53 @@ describe("modeloCasaComAEtapa", () => {
     expect(
       modeloCasaComAEtapa("dgpg05_imersao", { codigo: "dg-pg06", sufixo: null, origem: "etapa" }),
     ).toBe(false);
+  });
+});
+
+// Regra 8 — o caso real: 3 vendas com `utm_term=x1alu01` ficavam "—" porque o
+// modelo `dgpg06_x1alu01_alunos` não tem botão de URL para o Switchy resolver.
+describe("termoNoNomeDoModelo", () => {
+  it("acha o termo que é segmento do nome", () => {
+    expect(termoNoNomeDoModelo("dgpg06_x1alu01_alunos", ["x1alu01", "cpl"])).toBe("x1alu01");
+  });
+
+  it("substring não basta — tem que ser segmento inteiro", () => {
+    // "alu" está dentro de "x1alu01", mas não é um pedaço do nome.
+    expect(termoNoNomeDoModelo("dgpg06_x1alu01_alunos", ["x1al"])).toBeNull();
+  });
+
+  it("termo curto demais não casa", () => {
+    expect(termoNoNomeDoModelo("dgpg06_cpl_aviso", ["cpl"])).toBeNull();
+  });
+
+  it("dois termos no mesmo nome devolve null em vez de chutar", () => {
+    expect(
+      termoNoNomeDoModelo("dgpg06_x1alu01_x1ins01", ["x1alu01", "x1ins01"]),
+    ).toBeNull();
+  });
+
+  it("ignora separador dos dois lados", () => {
+    expect(termoNoNomeDoModelo("dgpg06_x1alu01_alunos", ["X1ALU01 "])).toBe("X1ALU01 ");
+  });
+});
+
+describe("disparo oculto na etapa (regra 7)", () => {
+  it("sai da tabela e dos totais, mas volta na lista de ocultos", () => {
+    const r = montarDisparos({ ...base, ocultos: ["T1"] });
+    expect(r.linhas).toEqual([]);
+    expect(r.totais.enviadas).toBe(0);
+    expect(r.ocultos).toEqual([{ templateId: "T1", nome: "dgpg05_imersao", enviadas: 100 }]);
+  });
+
+  it("tudo oculto não é 'nenhum envio no periodo'", () => {
+    expect(montarDisparos({ ...base, ocultos: ["T1"] }).vazio).toBe("tudo-oculto");
+    expect(montarDisparos({ ...base, ocultos: [] }).vazio).toBeNull();
+  });
+
+  it("oculto de outra etapa não entra na lista", () => {
+    const r = montarDisparos({ ...base, ocultos: ["T-DE-OUTRA-ETAPA"] });
+    expect(r.linhas).toHaveLength(1);
+    expect(r.ocultos).toEqual([]);
   });
 });
 
@@ -176,6 +227,37 @@ describe("montarDisparos", () => {
     });
     expect(r.linhas).toHaveLength(1);
     expect(r.linhas[0].vendas).toBe(1);
+  });
+
+  // Regra 8 ponta a ponta: sem botão, o termo sai do nome e a venda aparece.
+  it("modelo sem botão casa a venda pelo nome do modelo", () => {
+    const r = montarDisparos({
+      ...base,
+      modelos: [{ id: "T1", name: "dgpg05_x1alu01_alunos", botao: null }],
+      utmPorModelo: new Map([["T1", { estado: "sem-botao" as const }]]),
+      vendas: [{ chave: "TX1|C", termo: "x1alu01", bruto: 897 }],
+    });
+    expect(r.linhas[0]).toMatchObject({
+      vendas: 1,
+      faturamento: 897,
+      utmTerm: "x1alu01",
+      termoPeloNome: true,
+      semVenda: null,
+    });
+  });
+
+  it("sem botão e sem o termo no nome continua '—' com o motivo", () => {
+    const r = montarDisparos({
+      ...base,
+      modelos: [{ id: "T1", name: "dgpg05_imersao", botao: null }],
+      utmPorModelo: new Map([["T1", { estado: "sem-botao" as const }]]),
+      vendas: [{ chave: "TX1|C", termo: "x1alu01", bruto: 897 }],
+    });
+    expect(r.linhas[0]).toMatchObject({ vendas: null, semVenda: "sem-botao" });
+  });
+
+  it("termo pelo botão continua mandando (não é marcado como pelo nome)", () => {
+    expect(montarDisparos(base).linhas[0].termoPeloNome).toBe(false);
   });
 
   it("destino sem utm_term entra na tabela sem venda", () => {

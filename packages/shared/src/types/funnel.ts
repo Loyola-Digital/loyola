@@ -562,6 +562,14 @@ export interface FunnelStage {
   /** Controle Diário (Meta Ads TESTE): observação de texto livre por dia.
    * Chave = data YYYY-MM-DD; valor = texto da observação. */
   dayNotes: Record<string, string>;
+  /**
+   * Story 50.3: disparos de X1 que esta etapa não mostra (`template_id` da Meta).
+   *
+   * A aba X1 lista os disparos do funil, porque nome de modelo não carrega a
+   * fase da etapa — esta lista é como quem configurou tira o que não é da etapa.
+   * Opcional porque a API anterior à 0195 não manda o campo; ausente = nenhum.
+   */
+  x1Ocultos?: string[];
   sortOrder: number;
   createdAt: string;
   updatedAt: string;

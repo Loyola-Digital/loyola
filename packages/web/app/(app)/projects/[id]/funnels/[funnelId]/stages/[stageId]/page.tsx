@@ -937,7 +937,11 @@ export default function StagePage() {
 
         {/* Story 50.3 — o WhatsApp pago, ao lado dos outros canais pagos. */}
         <TabsContent value="x1" className="mt-6">
-          <X1DisparosTable funnelId={params.funnelId} stageId={params.stageId} />
+          <X1DisparosTable
+            projectId={params.id}
+            funnelId={params.funnelId}
+            stageId={params.stageId}
+          />
         </TabsContent>
 
         <TabsContent value="switchy-links" className="mt-6">
