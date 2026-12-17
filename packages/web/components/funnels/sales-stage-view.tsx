@@ -396,7 +396,7 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
         </TabsContent>
 
         <TabsContent value="x1" className="mt-6">
-          <X1DisparosTable funnelId={funnelId} stageId={stage.id} />
+          <X1DisparosTable projectId={projectId} funnelId={funnelId} stageId={stage.id} />
         </TabsContent>
 
         <TabsContent value="mautic" className="mt-6">

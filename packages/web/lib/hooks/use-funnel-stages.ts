@@ -31,6 +31,8 @@ export interface CreateStageInput {
   lpCampaignUrls?: Record<string, string>;
   /** Controle Diário: observação por dia (chave = data YYYY-MM-DD; valor vazio remove). */
   dayNotes?: Record<string, string>;
+  /** Story 50.3: disparos de X1 ocultos nesta etapa. Lista COMPLETA (merge no client). */
+  x1Ocultos?: string[];
 }
 
 export type UpdateStageInput = Partial<CreateStageInput>;
@@ -101,6 +103,10 @@ export function useUpdateStage(projectId: string, funnelId: string, stageId: str
       // Banner de campanhas órfãs (Epic 25) precisa re-checar quando campanhas
       // da etapa mudam — sem isso, banner persiste até F5
       queryClient.invalidateQueries({ queryKey: ["orphan-campaigns", projectId, funnelId] });
+      // Story 50.3: a tabela de X1 filtra pelos `x1Ocultos` da etapa no servidor
+      // (entram na chave do cache) — sem invalidar, esconder um disparo só
+      // apareceria no F5.
+      queryClient.invalidateQueries({ queryKey: ["disparos-x1", funnelId, stageId] });
     },
   });
 }

@@ -11,6 +11,7 @@
  * convidado em `middleware/guest-guard.ts`.
  */
 
+import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import fp from "fastify-plugin";
 import { z } from "zod";
@@ -49,8 +50,22 @@ export const X1_SCOPE = "x1";
  */
 export const VERSAO_DO_CACHE_X1 = "v3";
 
-export function chaveDoCacheDeX1(stageId: string, days: number): string {
-  return `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;
+/**
+ * A chave inclui os disparos ocultos da etapa.
+ *
+ * Sem eles aqui, esconder um disparo só apareceria 2h depois: o cache serviria a
+ * tabela com ele dentro. Hash curto porque a lista pode ter dezenas de ids de 15
+ * dígitos, e a chave é uma coluna de texto compartilhada com os outros escopos.
+ */
+export function chaveDoCacheDeX1(
+  stageId: string,
+  days: number,
+  ocultos: string[] = [],
+): string {
+  const base = `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;
+  if (ocultos.length === 0) return base;
+  const digest = createHash("sha1").update([...ocultos].sort().join(",")).digest("hex");
+  return `${base}:o${digest.slice(0, 10)}`;
 }
 
 const X1_TTL_MS = 2 * 60 * 60 * 1000; // 2h, igual creative-performance
@@ -85,6 +100,7 @@ function respostaVazia(
     moeda,
     linhas: [],
     totais: { enviadas: 0, custo: 0, vendas: null, faturamento: null },
+    ocultos: [],
     vazio,
   };
 }
@@ -112,7 +128,8 @@ export default fp(async function stageX1Routes(fastify) {
     }
     const { days, refresh } = query.data;
 
-    const cacheKey = chaveDoCacheDeX1(stageId, days);
+    // Recalculada assim que a etapa é lida: a lista de ocultos entra na chave.
+    let cacheKey = chaveDoCacheDeX1(stageId, days);
     // Fora do try pro catch enxergar (serve-stale-on-error).
     let cacheVelho: { payload: unknown; computedAt: Date } | null = null;
 
@@ -123,11 +140,13 @@ export default fp(async function stageX1Routes(fastify) {
           name: funnelStages.name,
           stageType: funnelStages.stageType,
           matchCode: funnelStages.matchCode,
+          x1Ocultos: funnelStages.x1Ocultos,
         })
         .from(funnelStages)
         .where(and(eq(funnelStages.id, stageId), eq(funnelStages.funnelId, funnelId)))
         .limit(1);
       if (!stage) return reply.code(404).send({ error: "Stage nao encontrado" });
+      cacheKey = chaveDoCacheDeX1(stageId, days, stage.x1Ocultos ?? []);
 
       const [funnel] = await fastify.db
         .select({
@@ -271,6 +290,7 @@ export default fp(async function stageX1Routes(fastify) {
         vendas,
         faltaColunaDeTermo,
         chave,
+        ocultos: stage.x1Ocultos ?? [],
       });
 
       const payload: RespostaDeX1 = { stageId, days, moeda: conta.moeda, ...disparos };

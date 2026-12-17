@@ -94,6 +94,10 @@ const updateStageSchema = z.object({
   // Controle Diário: observação por dia (chave = data YYYY-MM-DD). Valor vazio =
   // remover a nota (handler descarta chaves vazias antes de gravar).
   dayNotes: z.record(z.string().max(10), z.string().max(2000)).optional(),
+  // Story 50.3: disparos de X1 que esta etapa não mostra (`template_id` da
+  // Meta). Lista COMPLETA — o client manda o novo estado inteiro, como nos
+  // mapas acima. Teto de 500: a conta tem ~100 modelos.
+  x1Ocultos: z.array(z.string().trim().min(1).max(64)).max(500).optional(),
 });
 
 const paramsSchema = z.object({
@@ -164,6 +168,8 @@ function stageShape(
     // Story 18.83 (AC5): correção manual por campanha da tabela de LPs.
     lpCampaignUrls: (row.lpCampaignUrls ?? {}) as Record<string, string>,
     dayNotes: (row.dayNotes ?? {}) as Record<string, string>,
+    // Story 50.3: disparos de X1 ocultos nesta etapa.
+    x1Ocultos: (row.x1Ocultos ?? []) as string[],
     sortOrder: row.sortOrder,
     lastAuditAt: row.lastAuditAt ? row.lastAuditAt.toISOString() : null,
     lastAuditBy: auditUser?.id
@@ -449,6 +455,14 @@ export default fp(async function funnelStageRoutes(fastify) {
         if (key && value) cleaned[key] = value;
       }
       updates.dayNotes = cleaned;
+    }
+
+    // Story 50.3: disparos de X1 ocultos. Substitui a lista inteira (o client
+    // manda o novo estado); sem repetido, para o toggle não empilhar o mesmo id.
+    if (body.x1Ocultos !== undefined) {
+      updates.x1Ocultos = Array.from(
+        new Set(body.x1Ocultos.map((id) => id.trim()).filter((id) => id.length > 0)),
+      );
     }
 
     const [row] = await fastify.db

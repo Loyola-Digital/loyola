@@ -22,6 +22,15 @@
  *    lados (`modeloCasaComAEtapa`), senão nada casa nunca. E o sufixo de fase
  *    (`vendas-principal`) não entra nesse casamento: é rótulo de campanha da
  *    Meta, não de modelo de WhatsApp. Ver `modeloCasaComAEtapa`.
+ * 7. **A etapa escolhe o que não mostrar.** Como a regra 6 entrega os disparos
+ *    do funil inteiro, `x1_ocultos` (por etapa) tira o que não é dela. Os
+ *    ocultos saem da tabela E dos totais, mas voltam na resposta — senão não
+ *    haveria como desfazer.
+ * 8. **Sem botão, o termo vem do NOME do modelo.** `dgpg06_x1alu01_alunos`
+ *    casa a venda com `utm_term=x1alu01`, por SEGMENTO inteiro do nome. É a
+ *    única ponte que existe nos 63 modelos sem botão de URL. Ver
+ *    `termoNoNomeDoModelo` — e a linha se marca, porque é nomenclatura e não
+ *    leitura de link.
  */
 
 import { campanhaCasaComAEtapa, type ChaveDaEtapa } from "../services/funnel-match-code.js";
@@ -64,6 +73,19 @@ export interface LinhaDeDisparo {
   custoPorVenda: number | null;
   /** Quantos disparos desta tabela dividem o mesmo `utmTerm`. 1 = só este. */
   termoCompartilhadoCom: number;
+  /**
+   * O `utmTerm` saiu de um segmento do NOME do modelo, não do utm do botão.
+   *
+   * A tela precisa dizer: é inferência por nomenclatura, não leitura do link.
+   */
+  termoPeloNome: boolean;
+}
+
+/** Um disparo que a etapa escondeu — a tela precisa poder devolvê-lo. */
+export interface DisparoOculto {
+  templateId: string;
+  nome: string;
+  enviadas: number;
 }
 
 export interface DisparosDaEtapa {
@@ -75,7 +97,9 @@ export interface DisparosDaEtapa {
     vendas: number | null;
     faturamento: number | null;
   };
-  vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | null;
+  /** Escondidos por `x1_ocultos`. Fora dos totais — somar seria desfazer a escolha. */
+  ocultos: DisparoOculto[];
+  vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | "tudo-oculto" | null;
 }
 
 export interface EntradaDeDisparos {
@@ -86,6 +110,8 @@ export interface EntradaDeDisparos {
   vendas: VendaComTermo[] | null;
   faltaColunaDeTermo: boolean;
   chave: ChaveDaEtapa;
+  /** `template_id` que esta etapa não mostra (`funnel_stages.x1_ocultos`). */
+  ocultos?: string[];
 }
 
 /**
@@ -131,10 +157,57 @@ function normalizar(termo: string | null | undefined): string | null {
   return t.length > 0 ? t : null;
 }
 
+/**
+ * Termo curto demais não casa por nome. `cpl` como segmento apareceria em
+ * qualquer lugar; 4 é o mínimo que um código de disparo real tem (`x1rc`).
+ */
+const MINIMO_DO_TERMO_NO_NOME = 4;
+
+/** Os pedaços do nome do modelo: `dgpg06_x1alu01_alunos` → dgpg06, x1alu01, alunos. */
+function segmentosDoNome(nome: string): Set<string> {
+  return new Set(
+    nome
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((s) => s.length > 0),
+  );
+}
+
+/**
+ * O `utm_term` da venda que está escrito no NOME do modelo.
+ *
+ * Os modelos de X1 do Danilo não têm botão de URL (63 dos 98), então não há link
+ * para o Switchy resolver e o caminho botão → destino → `utm_term` morre antes de
+ * começar. Mas a nomenclatura carrega o termo: o modelo `dgpg06_x1alu01_alunos`
+ * disparou as 3 vendas que chegaram com `utm_term=x1alu01` na planilha. Sem isto
+ * elas ficavam "—" na tabela com o dinheiro na conta.
+ *
+ * Casa por **segmento inteiro**, não por substring: `x1alu01` tem que ser um dos
+ * pedaços do nome. Substring faria `vendas` casar meio acervo.
+ *
+ * Dois termos no mesmo nome devolve `null` — qual das duas vendas é dele seria
+ * chute, e chute aqui vira faturamento inventado. Pura.
+ */
+export function termoNoNomeDoModelo(nome: string, termos: Iterable<string>): string | null {
+  const segmentos = segmentosDoNome(nome);
+  let achado: string | null = null;
+  for (const termo of termos) {
+    const t = semSeparadores(termo);
+    if (t.length < MINIMO_DO_TERMO_NO_NOME || !segmentos.has(t)) continue;
+    if (achado !== null) return null;
+    achado = termo;
+  }
+  return achado;
+}
+
 export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
-  const vazio = (motivo: DisparosDaEtapa["vazio"]): DisparosDaEtapa => ({
+  const vazio = (
+    motivo: DisparosDaEtapa["vazio"],
+    ocultos: DisparoOculto[] = [],
+  ): DisparosDaEtapa => ({
     linhas: [],
     totais: { enviadas: 0, custo: 0, vendas: null, faturamento: null },
+    ocultos,
     vazio: motivo,
   });
 
@@ -155,6 +228,8 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
   }
 
   const linhas: LinhaDeDisparo[] = [];
+  const ocultos = new Set(p.ocultos ?? []);
+  const escondidos: DisparoOculto[] = [];
 
   for (const modelo of p.modelos) {
     const analitico = p.analitico.get(modelo.id);
@@ -163,7 +238,7 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
 
     const utm = p.utmPorModelo.get(modelo.id) ?? { estado: "sem-botao" as const };
     const campaign = utm.estado === "ok" ? utm.campaign : null;
-    const term = utm.estado === "ok" ? normalizar(utm.term) : null;
+    const termoDoBotao = utm.estado === "ok" ? normalizar(utm.term) : null;
 
     // Com campanha resolvida, ela manda. Sem ela (modelo sem botão, link fora do
     // Switchy, destino sem utm_campaign), o nome do modelo é o que sobra — e é
@@ -173,8 +248,28 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
       : modeloCasaComAEtapa(modelo.name, p.chave);
     if (!casa) continue;
 
-    const semVenda: MotivoSemVenda | null =
-      utm.estado !== "ok" ? utm.estado : !term ? "destino-sem-term" : motivoGlobal;
+    // Escondido nesta etapa (regra 7). Depois do casamento, para a lista de
+    // ocultos ser só dos disparos que ESTA etapa mostraria.
+    if (ocultos.has(modelo.id)) {
+      escondidos.push({
+        templateId: modelo.id,
+        nome: modelo.name,
+        enviadas: analitico.enviadas,
+      });
+      continue;
+    }
+
+    // Sem termo pelo botão, o NOME do modelo carrega o termo da venda (regra 8).
+    const termoDoNome = termoDoBotao
+      ? null
+      : termoNoNomeDoModelo(modelo.name, porTermo.keys());
+    const term = termoDoBotao ?? termoDoNome;
+
+    const semVenda: MotivoSemVenda | null = term
+      ? motivoGlobal
+      : utm.estado !== "ok"
+        ? utm.estado
+        : "destino-sem-term";
 
     const vendasDoTermo = semVenda === null && term ? (porTermo.get(term) ?? []) : null;
     const faturamento = vendasDoTermo
@@ -202,10 +297,17 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
           ? analitico.custo / vendasDoTermo.length
           : null,
       termoCompartilhadoCom: 1,
+      termoPeloNome: termoDoNome !== null,
     });
   }
 
-  if (linhas.length === 0) return vazio("sem-disparo");
+  if (linhas.length === 0) {
+    // "Tudo oculto" não é "não teve envio": a tela precisa oferecer o desfazer
+    // em vez de dizer que não houve disparo.
+    return escondidos.length > 0
+      ? vazio("tudo-oculto", escondidos)
+      : vazio("sem-disparo");
+  }
 
   // Regra 2 — quantos disparos DESTA tabela dividem cada termo.
   const disparosPorTermo = new Map<string, number>();
@@ -229,6 +331,7 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
 
   return {
     linhas: linhas.sort((a, b) => b.custo - a.custo || b.enviadas - a.enviadas),
+    ocultos: escondidos,
     totais: {
       enviadas: linhas.reduce((s, l) => s + l.enviadas, 0),
       custo: linhas.reduce((s, l) => s + l.custo, 0),

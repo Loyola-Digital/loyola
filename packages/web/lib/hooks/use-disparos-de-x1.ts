@@ -40,6 +40,15 @@ export interface LinhaDeDisparo {
   custoPorVenda: number | null;
   /** Quantos disparos da tabela dividem o mesmo `utmTerm`. 1 = só este. */
   termoCompartilhadoCom: number;
+  /** O termo saiu de um segmento do NOME do modelo, não do utm do botão. */
+  termoPeloNome: boolean;
+}
+
+/** Um disparo que a etapa escondeu (`x1Ocultos`). */
+export interface DisparoOculto {
+  templateId: string;
+  nome: string;
+  enviadas: number;
 }
 
 export interface DisparosDeX1 {
@@ -55,7 +64,9 @@ export interface DisparosDeX1 {
     vendas: number | null;
     faturamento: number | null;
   };
-  vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | null;
+  /** Escondidos nesta etapa. Fora da tabela e dos totais, aqui para desfazer. */
+  ocultos: DisparoOculto[];
+  vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | "tudo-oculto" | null;
   _cache?: { hit: boolean; stale?: boolean; computedAt: string };
 }
 
