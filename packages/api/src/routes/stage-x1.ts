@@ -47,8 +47,13 @@ export const X1_SCOPE = "x1";
  *
  * v3: o casamento por nome de modelo parou de exigir o sufixo de fase (ver
  * `modeloCasaComAEtapa`) — a etapa de Vendas tinha um "sem-disparo" em cache.
+ *
+ * v4: o payload ganhou `ocultos` e `termoPeloNome`. Toda vez que o FORMATO muda,
+ * a versão tem que subir junto: o payload v3 não tem o campo, e a tela quebrou
+ * com "Cannot read properties of undefined (reading 'length')" ao ler o cache
+ * velho. Trocar de formato sem subir isto é um erro em produção, não um estilo.
  */
-export const VERSAO_DO_CACHE_X1 = "v3";
+export const VERSAO_DO_CACHE_X1 = "v4";
 
 /**
  * A chave inclui os disparos ocultos da etapa.
