@@ -55,6 +55,20 @@ const PONTOS_POR_PAGINA = 500;
 /** Teto de páginas do analítico — 60 dias × 10 modelos cabem em duas. */
 const MAX_PAGINAS_DE_ANALITICO = 10;
 
+/**
+ * Quantos lotes do analítico vão à Meta ao mesmo tempo.
+ *
+ * Os 106 modelos da conta viram 11 lotes de 10. Em fila, cada um espera o
+ * anterior e a aba X1 levava dezenas de segundos para abrir. Os lotes são
+ * independentes (ids distintos, nada compartilhado), então a fila era só
+ * desperdício.
+ *
+ * 4 e não 11 porque o rate limit do WhatsApp é por conta: `buscar` já recua em
+ * 429, mas disparar tudo de uma vez transforma o recuo na regra em vez da
+ * exceção. 4 × 10 = 40 modelos por onda, 3 ondas para a conta inteira.
+ */
+const LOTES_EM_PARALELO = 4;
+
 const MAX_TENTATIVAS = 4;
 const BACKOFF_BASE_MS = 500;
 
@@ -178,8 +192,8 @@ export async function analiticoDeModelos(
 
   const metricas = encodeURIComponent(JSON.stringify(METRICAS));
 
-  for (let i = 0; i < p.templateIds.length; i += LOTE_DE_MODELOS) {
-    const lote = p.templateIds.slice(i, i + LOTE_DE_MODELOS);
+  /** Um lote: segue a paginação dele e devolve os blocos crus. */
+  const buscarLote = async (lote: string[]): Promise<unknown[]> => {
     const ids = encodeURIComponent(JSON.stringify(lote));
     let url: string | null =
       `${GRAPH_API_BASE}/${wabaId}/template_analytics` +
@@ -199,9 +213,22 @@ export async function analiticoDeModelos(
       const proxima = objeto(raw.paging).next;
       url = temPonto && typeof proxima === "string" && proxima.length > 0 ? proxima : null;
     }
+    return blocos;
+  };
 
-    for (const [id, analitico] of normalizarAnalitico({ data: blocos })) {
-      total.set(id, analitico);
+  const lotes: string[][] = [];
+  for (let i = 0; i < p.templateIds.length; i += LOTE_DE_MODELOS) {
+    lotes.push(p.templateIds.slice(i, i + LOTE_DE_MODELOS));
+  }
+
+  // Ondas de `LOTES_EM_PARALELO`. Cada lote tem ids distintos, então nenhum
+  // `total.set` disputa chave com outro e a ordem não importa.
+  for (let i = 0; i < lotes.length; i += LOTES_EM_PARALELO) {
+    const onda = await Promise.all(lotes.slice(i, i + LOTES_EM_PARALELO).map(buscarLote));
+    for (const blocos of onda) {
+      for (const [id, analitico] of normalizarAnalitico({ data: blocos })) {
+        total.set(id, analitico);
+      }
     }
   }
 

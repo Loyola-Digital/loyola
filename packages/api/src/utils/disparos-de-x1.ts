@@ -25,7 +25,9 @@
  * 7. **A etapa escolhe o que não mostrar.** Como a regra 6 entrega os disparos
  *    do funil inteiro, `x1_ocultos` (por etapa) tira o que não é dela. Os
  *    ocultos saem da tabela E dos totais, mas voltam na resposta — senão não
- *    haveria como desfazer.
+ *    haveria como desfazer. O corte é `aplicarOcultos`, FORA de
+ *    `montarDisparos`: esconder um disparo não pode invalidar o cache de 2h e
+ *    cobrar outra rodada de chamadas à Meta por um clique.
  * 8. **Sem botão, o termo vem do NOME do modelo.** `dgpg06_x1alu01_alunos`
  *    casa a venda com `utm_term=x1alu01`, por SEGMENTO inteiro do nome. É a
  *    única ponte que existe nos 63 modelos sem botão de URL. Ver
@@ -74,6 +76,14 @@ export interface LinhaDeDisparo {
   /** Quantos disparos desta tabela dividem o mesmo `utmTerm`. 1 = só este. */
   termoCompartilhadoCom: number;
   /**
+   * As `chaveDaVenda` que esta linha casou — INTERNO, some antes de ir à tela.
+   *
+   * É o que permite recontar as vendas distintas depois de esconder uma linha
+   * sem voltar à Meta: somar a coluna contaria duas vezes a venda de um termo
+   * compartilhado (regra 2). Ver `aplicarOcultos`.
+   */
+  chavesDeVenda?: string[];
+  /**
    * O `utmTerm` saiu de um segmento do NOME do modelo, não do utm do botão.
    *
    * A tela precisa dizer: é inferência por nomenclatura, não leitura do link.
@@ -99,6 +109,13 @@ export interface DisparosDaEtapa {
   };
   /** Escondidos por `x1_ocultos`. Fora dos totais — somar seria desfazer a escolha. */
   ocultos: DisparoOculto[];
+  /**
+   * `chaveDaVenda` → valor bruto — INTERNO, some antes de ir à tela.
+   *
+   * O par de `chavesDeVenda`: é com ele que `aplicarOcultos` refaz o
+   * faturamento distinto sem voltar à planilha.
+   */
+  valoresDeVenda?: Record<string, number>;
   vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | "tudo-oculto" | null;
 }
 
@@ -110,8 +127,6 @@ export interface EntradaDeDisparos {
   vendas: VendaComTermo[] | null;
   faltaColunaDeTermo: boolean;
   chave: ChaveDaEtapa;
-  /** `template_id` que esta etapa não mostra (`funnel_stages.x1_ocultos`). */
-  ocultos?: string[];
 }
 
 /**
@@ -201,13 +216,10 @@ export function termoNoNomeDoModelo(nome: string, termos: Iterable<string>): str
 }
 
 export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
-  const vazio = (
-    motivo: DisparosDaEtapa["vazio"],
-    ocultos: DisparoOculto[] = [],
-  ): DisparosDaEtapa => ({
+  const vazio = (motivo: DisparosDaEtapa["vazio"]): DisparosDaEtapa => ({
     linhas: [],
     totais: { enviadas: 0, custo: 0, vendas: null, faturamento: null },
-    ocultos,
+    ocultos: [],
     vazio: motivo,
   });
 
@@ -228,8 +240,6 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
   }
 
   const linhas: LinhaDeDisparo[] = [];
-  const ocultos = new Set(p.ocultos ?? []);
-  const escondidos: DisparoOculto[] = [];
 
   for (const modelo of p.modelos) {
     const analitico = p.analitico.get(modelo.id);
@@ -247,17 +257,6 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
       ? campanhaCasaComAEtapa(campaign, p.chave)
       : modeloCasaComAEtapa(modelo.name, p.chave);
     if (!casa) continue;
-
-    // Escondido nesta etapa (regra 7). Depois do casamento, para a lista de
-    // ocultos ser só dos disparos que ESTA etapa mostraria.
-    if (ocultos.has(modelo.id)) {
-      escondidos.push({
-        templateId: modelo.id,
-        nome: modelo.name,
-        enviadas: analitico.enviadas,
-      });
-      continue;
-    }
 
     // Sem termo pelo botão, o NOME do modelo carrega o termo da venda (regra 8).
     const termoDoNome = termoDoBotao
@@ -298,16 +297,11 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
           : null,
       termoCompartilhadoCom: 1,
       termoPeloNome: termoDoNome !== null,
+      chavesDeVenda: vendasDoTermo ? vendasDoTermo.map((v) => v.chave) : undefined,
     });
   }
 
-  if (linhas.length === 0) {
-    // "Tudo oculto" não é "não teve envio": a tela precisa oferecer o desfazer
-    // em vez de dizer que não houve disparo.
-    return escondidos.length > 0
-      ? vazio("tudo-oculto", escondidos)
-      : vazio("sem-disparo");
-  }
+  if (linhas.length === 0) return vazio("sem-disparo");
 
   // Regra 2 — quantos disparos DESTA tabela dividem cada termo.
   const disparosPorTermo = new Map<string, number>();
@@ -331,7 +325,8 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
 
   return {
     linhas: linhas.sort((a, b) => b.custo - a.custo || b.enviadas - a.enviadas),
-    ocultos: escondidos,
+    ocultos: [],
+    valoresDeVenda: Object.fromEntries(vendasDistintas),
     totais: {
       enviadas: linhas.reduce((s, l) => s + l.enviadas, 0),
       custo: linhas.reduce((s, l) => s + l.custo, 0),
@@ -341,5 +336,81 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
         : null,
     },
     vazio: null,
+  };
+}
+
+/**
+ * Tira da tabela os disparos que a etapa escondeu e refaz as contas (regra 7).
+ *
+ * Separada de `montarDisparos` de propósito: o que `montarDisparos` devolve é o
+ * que vai para o cache de 2h, e esconder um disparo não pode invalidá-lo. Na
+ * primeira versão os ocultos entravam na CHAVE do cache, e cada clique no
+ * "esconder" custava as ~11 chamadas à Meta de novo — a tela levava dezenas de
+ * segundos para responder a um clique que não muda dado nenhum.
+ *
+ * Por isso a linha carrega `chavesDeVenda` e o payload carrega `valoresDeVenda`:
+ * sem eles, recontar venda aqui seria somar a coluna, e a venda de um termo
+ * compartilhado entraria duas vezes (regra 2).
+ *
+ * Pura.
+ */
+export function aplicarOcultos(d: DisparosDaEtapa, ocultos: string[]): DisparosDaEtapa {
+  if (ocultos.length === 0) return d;
+  const fora = new Set(ocultos);
+
+  const visiveis: LinhaDeDisparo[] = [];
+  const escondidos: DisparoOculto[] = [];
+  for (const l of d.linhas) {
+    if (fora.has(l.templateId)) {
+      escondidos.push({ templateId: l.templateId, nome: l.nome, enviadas: l.enviadas });
+    } else {
+      visiveis.push(l);
+    }
+  }
+  if (escondidos.length === 0) return d;
+
+  // Regra 2 de novo: o termo pode ter deixado de ser dividido agora que o outro
+  // disparo saiu da tabela.
+  const porTermo = new Map<string, number>();
+  for (const l of visiveis) {
+    if (l.utmTerm) porTermo.set(l.utmTerm, (porTermo.get(l.utmTerm) ?? 0) + 1);
+  }
+
+  const valores = d.valoresDeVenda ?? {};
+  const chaves = new Set<string>();
+  let algumaLinhaTemVenda = false;
+  for (const l of visiveis) {
+    if (l.semVenda !== null || !l.chavesDeVenda) continue;
+    algumaLinhaTemVenda = true;
+    for (const c of l.chavesDeVenda) chaves.add(c);
+  }
+  let faturamento = 0;
+  for (const c of chaves) faturamento += valores[c] ?? 0;
+
+  return {
+    linhas: visiveis.map((l) => ({
+      ...l,
+      termoCompartilhadoCom: l.utmTerm ? (porTermo.get(l.utmTerm) ?? 1) : 1,
+    })),
+    ocultos: escondidos,
+    valoresDeVenda: d.valoresDeVenda,
+    totais: {
+      enviadas: visiveis.reduce((s, l) => s + l.enviadas, 0),
+      custo: visiveis.reduce((s, l) => s + l.custo, 0),
+      vendas: algumaLinhaTemVenda ? chaves.size : null,
+      faturamento: algumaLinhaTemVenda ? faturamento : null,
+    },
+    // "Tudo oculto" não é "não teve envio": a tela precisa oferecer o desfazer
+    // em vez de dizer que não houve disparo.
+    vazio: visiveis.length === 0 ? "tudo-oculto" : d.vazio,
+  };
+}
+
+/** O payload que vai para a tela: sem os campos internos do recálculo. */
+export function semCamposInternos(d: DisparosDaEtapa): DisparosDaEtapa {
+  return {
+    ...d,
+    valoresDeVenda: undefined,
+    linhas: d.linhas.map(({ chavesDeVenda: _, ...l }) => l),
   };
 }

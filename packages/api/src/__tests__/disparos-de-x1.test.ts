@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  aplicarOcultos,
   modeloCasaComAEtapa,
   montarDisparos,
+  semCamposInternos,
   termoNoNomeDoModelo,
 } from "../utils/disparos-de-x1.js";
 import type { ChaveDaEtapa } from "../services/funnel-match-code.js";
@@ -105,23 +107,71 @@ describe("termoNoNomeDoModelo", () => {
   });
 });
 
-describe("disparo oculto na etapa (regra 7)", () => {
-  it("sai da tabela e dos totais, mas volta na lista de ocultos", () => {
-    const r = montarDisparos({ ...base, ocultos: ["T1"] });
-    expect(r.linhas).toEqual([]);
-    expect(r.totais.enviadas).toBe(0);
-    expect(r.ocultos).toEqual([{ templateId: "T1", nome: "dgpg05_imersao", enviadas: 100 }]);
+describe("aplicarOcultos (regra 7)", () => {
+  // Dois disparos para o MESMO público: a venda aparece nos dois e o total conta
+  // uma vez (regra 2). É o caso que prova por que o recálculo precisa das chaves
+  // em vez de somar a coluna.
+  const doisNoMesmoTermo = montarDisparos({
+    ...base,
+    modelos: [
+      { id: "T1", name: "dgpg05_a", botao: null },
+      { id: "T2", name: "dgpg05_b", botao: null },
+    ],
+    analitico: new Map([
+      ["T1", analitico({ custo: 6 })],
+      ["T2", analitico({ custo: 4, enviadas: 50 })],
+    ]),
+    utmPorModelo: new Map([
+      ["T1", { estado: "ok" as const, campaign: "dgpg05", term: "alunos-antigos" }],
+      ["T2", { estado: "ok" as const, campaign: "dgpg05", term: "alunos-antigos" }],
+    ]),
+    vendas: [
+      { chave: "TX1|C", termo: "alunos-antigos", bruto: 297 },
+      { chave: "TX2|C", termo: "alunos-antigos", bruto: 100 },
+    ],
+  });
+
+  it("lista sem oculto nenhum volta igualzinha", () => {
+    const r = montarDisparos(base);
+    expect(aplicarOcultos(r, [])).toBe(r);
+    expect(aplicarOcultos(r, ["T-DE-OUTRA-ETAPA"])).toBe(r);
+  });
+
+  it("tira da tabela e dos totais, e devolve na lista de ocultos", () => {
+    const r = aplicarOcultos(doisNoMesmoTermo, ["T2"]);
+    expect(r.linhas).toHaveLength(1);
+    expect(r.linhas[0].templateId).toBe("T1");
+    expect(r.ocultos).toEqual([{ templateId: "T2", nome: "dgpg05_b", enviadas: 50 }]);
+    expect(r.totais.enviadas).toBe(100);
+    expect(r.totais.custo).toBe(6);
+  });
+
+  it("recontas as vendas DISTINTAS, não a soma da coluna", () => {
+    // Os dois disparos mostram 2 vendas cada (mesmo termo); o total é 2, não 4.
+    expect(doisNoMesmoTermo.totais).toMatchObject({ vendas: 2, faturamento: 397 });
+    // Escondendo um, o total continua 2 — a venda é do termo, não do disparo.
+    expect(aplicarOcultos(doisNoMesmoTermo, ["T2"]).totais).toMatchObject({
+      vendas: 2,
+      faturamento: 397,
+    });
+  });
+
+  it("termo deixa de ser dividido quando o outro disparo sai da tabela", () => {
+    expect(doisNoMesmoTermo.linhas[0].termoCompartilhadoCom).toBe(2);
+    expect(aplicarOcultos(doisNoMesmoTermo, ["T2"]).linhas[0].termoCompartilhadoCom).toBe(1);
   });
 
   it("tudo oculto não é 'nenhum envio no periodo'", () => {
-    expect(montarDisparos({ ...base, ocultos: ["T1"] }).vazio).toBe("tudo-oculto");
-    expect(montarDisparos({ ...base, ocultos: [] }).vazio).toBeNull();
+    expect(aplicarOcultos(doisNoMesmoTermo, ["T1", "T2"]).vazio).toBe("tudo-oculto");
+    expect(aplicarOcultos(doisNoMesmoTermo, ["T2"]).vazio).toBeNull();
   });
 
-  it("oculto de outra etapa não entra na lista", () => {
-    const r = montarDisparos({ ...base, ocultos: ["T-DE-OUTRA-ETAPA"] });
-    expect(r.linhas).toHaveLength(1);
-    expect(r.ocultos).toEqual([]);
+  it("os campos internos do recálculo não vão para a tela", () => {
+    const r = semCamposInternos(aplicarOcultos(doisNoMesmoTermo, ["T2"]));
+    expect(r.valoresDeVenda).toBeUndefined();
+    expect(r.linhas.every((l) => l.chavesDeVenda === undefined)).toBe(true);
+    // E o que a tela usa continua lá.
+    expect(r.linhas[0]).toMatchObject({ vendas: 2, faturamento: 397 });
   });
 });
 

@@ -20,6 +20,7 @@
  * configurado no projeto.
  */
 
+import { useState } from "react";
 import { AlertTriangle, EyeOff, MessageCircle, RotateCcw, Tag, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -274,6 +275,9 @@ export function X1DisparosTable({
   // `?? []` porque a API pode servir um payload de uma versão anterior do cache
   // (é o que o stale-on-error faz quando a Meta cai), e ele não tem o campo.
   const ocultosNaTela = data?.ocultos ?? [];
+  // O painel de ocultos fica fechado: é configuração, e quem abre a aba quer ver
+  // a tabela. O contador no cabeçalho é o que lembra que existe algo escondido.
+  const [verOcultos, setVerOcultos] = useState(false);
 
   const salvar = (lista: string[]) => updateStage.mutate({ x1Ocultos: lista });
   // Sem a etapa carregada não dá para gravar sem risco de apagar o que já existe.
@@ -342,15 +346,28 @@ export function X1DisparosTable({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <MessageCircle className="h-4 w-4 text-green-600" />
           Disparos de X1 — últimos {days} dias
         </h3>
-        <p className="text-xs text-muted-foreground">
-          {data.linhas.length} disparo(s) · {comVenda} com venda rastreável
-          {semBotao > 0 && ` · ${semBotao} sem botão de link`}
-        </p>
+        <div className="flex items-center gap-2">
+          <p className="text-xs text-muted-foreground">
+            {data.linhas.length} disparo(s) · {comVenda} com venda rastreável
+            {semBotao > 0 && ` · ${semBotao} sem botão de link`}
+          </p>
+          {ocultosNaTela.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1.5 text-xs text-muted-foreground"
+              onClick={() => setVerOcultos((v) => !v)}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              {ocultosNaTela.length} fora da etapa
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-border/30">
@@ -415,11 +432,13 @@ export function X1DisparosTable({
         </Table>
       </div>
 
-      <PainelDeOcultos
-        ocultos={ocultosNaTela}
-        onDevolver={devolver}
-        onDevolverTodos={devolverTodos}
-      />
+      {verOcultos && (
+        <PainelDeOcultos
+          ocultos={ocultosNaTela}
+          onDevolver={devolver}
+          onDevolverTodos={devolverTodos}
+        />
+      )}
 
       <p className="text-[11px] leading-snug text-muted-foreground">
         O custo vem da Meta em <strong>{sigla}</strong>; o faturamento, da planilha de
