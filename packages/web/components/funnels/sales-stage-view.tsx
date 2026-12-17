@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Settings2, BarChart3, FileSpreadsheet, Plus, Mail } from "lucide-react";
+import { Settings2, BarChart3, FileSpreadsheet, MessageCircle, Plus, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,6 +35,7 @@ import { LeadJourneyPanel } from "./lead-journey-panel";
 import { ManualPixSalesSection } from "./manual-pix-sales-section";
 import { SalesStagePublicosSection } from "./sales-stage-publicos-section";
 import { ManualSaleDialog } from "./manual-sale-dialog";
+import { X1DisparosTable } from "./x1-disparos-table";
 import { useFunnelAdsetsMap } from "@/lib/hooks/use-funnel-adsets-map";
 import { toast } from "sonner";
 import type { FunnelCampaign, FunnelStage, ManualSale } from "@loyola-x/shared";
@@ -185,6 +186,16 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
           <TabsTrigger value="spreadsheet" className="gap-1.5">
             <FileSpreadsheet className="h-3.5 w-3.5 text-green-600" />
             Planilha
+          </TabsTrigger>
+          {/* O disparo de X1 é canal pago, como o Meta Ads: existe na etapa de
+              Vendas igual existe na captação. Esta etapa não passa por
+              `montarMenuDeAbas()` (render dedicado, ver `page.tsx`), então a
+              aba X1 precisa ser declarada aqui — sem isso a tabela só aparecia
+              na captação, e quem dispara pro carrinho não via o próprio
+              disparo. */}
+          <TabsTrigger value="x1" className="gap-1.5">
+            <MessageCircle className="h-3.5 w-3.5 text-green-600" />
+            X1
           </TabsTrigger>
           <TabsTrigger value="mautic" className="gap-1.5">
             <Mail className="h-3.5 w-3.5 text-primary" />
@@ -382,6 +393,10 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
               />
             </div>
           </details>
+        </TabsContent>
+
+        <TabsContent value="x1" className="mt-6">
+          <X1DisparosTable funnelId={funnelId} stageId={stage.id} />
         </TabsContent>
 
         <TabsContent value="mautic" className="mt-6">
