@@ -48,9 +48,12 @@ describe("modeloCasaComAEtapa", () => {
     ).toBe(true);
   });
 
-  it("sufixo de fase também ignora separador", () => {
+  // O caso que deixava a etapa de Vendas em branco: nome de modelo não carrega
+  // `vendas-principal` (é rótulo de campanha da Meta), então exigir o sufixo
+  // reprovava TODO modelo do funil.
+  it("o sufixo de fase não é exigido do nome do modelo", () => {
     expect(
-      modeloCasaComAEtapa("dgpg06_vendas_principal_rc01", {
+      modeloCasaComAEtapa("dgpg06_x1alu01_alunos", {
         codigo: "dg-pg06",
         sufixo: "vendas-principal",
         origem: "funil-com-fase",
@@ -58,14 +61,10 @@ describe("modeloCasaComAEtapa", () => {
     ).toBe(true);
   });
 
-  it("sufixo ausente no nome continua reprovando", () => {
-    expect(
-      modeloCasaComAEtapa("dgpg06_x1alu01_alunos", {
-        codigo: "dg-pg06",
-        sufixo: "vendas-principal",
-        origem: "funil-com-fase",
-      }),
-    ).toBe(false);
+  it("código mais específico na etapa continua recortando", () => {
+    const chave: ChaveDaEtapa = { codigo: "dgpg06_x1rc", sufixo: null, origem: "etapa" };
+    expect(modeloCasaComAEtapa("dgpg06_x1rc01_rec_carrinho_1", chave)).toBe(true);
+    expect(modeloCasaComAEtapa("dgpg06_x1alu01_alunos", chave)).toBe(false);
   });
 
   it("outro funil não casa", () => {
