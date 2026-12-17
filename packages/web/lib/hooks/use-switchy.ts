@@ -350,20 +350,30 @@ export function useGenerateSwitchyLinks(projectId: string) {
 export function useSwitchyHistory(
   projectId: string | null,
   funnelId?: string | null,
+  /**
+   * Página do histórico. Sem isto a rota devolve só os 50 mais recentes e o
+   * resto some sem aviso — campanha com 120 links gerados mostrava 50.
+   */
+  paginacao?: { limit: number; offset: number },
 ) {
   const apiClient = useApiClient();
-  const query = funnelId ? `?funnelId=${encodeURIComponent(funnelId)}` : "";
+  const params = new URLSearchParams();
+  if (funnelId) params.set("funnelId", funnelId);
+  if (paginacao) {
+    params.set("limit", String(paginacao.limit));
+    params.set("offset", String(paginacao.offset));
+  }
+  const query = params.size > 0 ? `?${params}` : "";
   return useQuery({
-    queryKey: funnelId
-      ? ["switchy-history", projectId, funnelId]
-      : ["switchy-history", projectId],
+    queryKey: ["switchy-history", projectId, funnelId ?? null, paginacao ?? null],
     queryFn: () =>
-      apiClient<{ links: SwitchyHistoryItem[] }>(
+      apiClient<{ links: SwitchyHistoryItem[]; total?: number }>(
         `/api/projects/${projectId}/switchy/links/history${query}`,
       ),
     enabled: !!projectId,
     staleTime: SWITCHY_STALE_TIME,
-    select: (data) => data.links,
+    // Trocar de página não pisca a tabela inteira de volta pro skeleton.
+    placeholderData: (anterior) => anterior,
   });
 }
 

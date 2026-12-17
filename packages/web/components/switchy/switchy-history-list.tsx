@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   History,
@@ -33,6 +35,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { useUserRole } from "@/lib/hooks/use-user-role";
+import { calcularPaginacao } from "@/lib/utils/paginacao";
 import {
   useSwitchyHistory,
   useUpdateSwitchyHistoryLink,
@@ -74,11 +77,28 @@ async function copyToClipboard(value: string) {
   }
 }
 
+/** Linhas por página. Cabe na tela sem rolagem e mantém a resposta curta. */
+const POR_PAGINA = 25;
+
 export function SwitchyHistoryList({ projectId, funnelId }: Props) {
   const role = useUserRole();
   const canEdit = role !== null && role !== "guest";
-  const history = useSwitchyHistory(projectId, funnelId);
-  const links = history.data ?? [];
+  const [pagina, setPagina] = useState(0);
+  const history = useSwitchyHistory(projectId, funnelId, {
+    limit: POR_PAGINA,
+    offset: pagina * POR_PAGINA,
+  });
+  const links = history.data?.links ?? [];
+  const total = history.data?.total ?? links.length;
+  const {
+    pagina: paginaAtual,
+    totalPaginas,
+    primeira,
+    ultima,
+  } = calcularPaginacao(pagina, POR_PAGINA, total, links.length);
+  // Apagar a última linha de uma página encolhe o total; sem devolver o estado
+  // ao teto, a próxima busca pediria um offset que não existe mais.
+  if (paginaAtual !== pagina) setPagina(paginaAtual);
 
   const [editing, setEditing] = useState<SwitchyHistoryItem | null>(null);
   const [deleting, setDeleting] = useState<SwitchyHistoryItem | null>(null);
@@ -89,6 +109,11 @@ export function SwitchyHistoryList({ projectId, funnelId }: Props) {
         <CardTitle className="flex items-center gap-2 text-base">
           <History className="h-4 w-4 text-primary" />
           Histórico de links gerados
+          {total > 0 && (
+            <span className="text-xs font-normal text-muted-foreground tabular-nums">
+              {total}
+            </span>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -207,6 +232,39 @@ export function SwitchyHistoryList({ projectId, funnelId }: Props) {
                 })}
               </TableBody>
             </Table>
+          </div>
+        )}
+
+        {total > POR_PAGINA && (
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {primeira}–{ultima} de {total}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setPagina(paginaAtual - 1)}
+                disabled={paginaAtual === 0 || history.isFetching}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Anterior
+              </Button>
+              <span className="px-1 text-xs text-muted-foreground tabular-nums">
+                {paginaAtual + 1} / {totalPaginas}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setPagina(paginaAtual + 1)}
+                disabled={paginaAtual >= totalPaginas - 1 || history.isFetching}
+              >
+                Próxima
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
         )}
       </CardContent>
