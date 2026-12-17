@@ -11,7 +11,6 @@
  * convidado em `middleware/guest-guard.ts`.
  */
 
-import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import fp from "fastify-plugin";
 import { z } from "zod";
@@ -29,7 +28,9 @@ import {
   listarModelos,
 } from "../services/whatsapp-templates.js";
 import {
+  aplicarOcultos,
   montarDisparos,
+  semCamposInternos,
   type DisparosDaEtapa,
   type VendaComTermo,
 } from "../utils/disparos-de-x1.js";
@@ -52,25 +53,23 @@ export const X1_SCOPE = "x1";
  * a versão tem que subir junto: o payload v3 não tem o campo, e a tela quebrou
  * com "Cannot read properties of undefined (reading 'length')" ao ler o cache
  * velho. Trocar de formato sem subir isto é um erro em produção, não um estilo.
+ *
+ * v5: o cache passou a guardar a tabela INTEIRA (com `chavesDeVenda` e
+ * `valoresDeVenda`), e o corte dos ocultos saiu da chave e virou `aplicarOcultos`
+ * na resposta — esconder um disparo não gasta mais uma rodada na Meta.
  */
-export const VERSAO_DO_CACHE_X1 = "v4";
+export const VERSAO_DO_CACHE_X1 = "v5";
 
 /**
- * A chave inclui os disparos ocultos da etapa.
+ * A chave NÃO inclui os disparos ocultos da etapa, de propósito.
  *
- * Sem eles aqui, esconder um disparo só apareceria 2h depois: o cache serviria a
- * tabela com ele dentro. Hash curto porque a lista pode ter dezenas de ids de 15
- * dígitos, e a chave é uma coluna de texto compartilhada com os outros escopos.
+ * O que vai para o cache é a tabela inteira; o corte da etapa é aplicado na
+ * resposta (`aplicarOcultos`). Na primeira versão os ocultos entravam aqui, e
+ * cada clique no "esconder" virava uma chave nova — ou seja, outra rodada das
+ * ~11 chamadas à Meta para um clique que não muda dado nenhum.
  */
-export function chaveDoCacheDeX1(
-  stageId: string,
-  days: number,
-  ocultos: string[] = [],
-): string {
-  const base = `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;
-  if (ocultos.length === 0) return base;
-  const digest = createHash("sha1").update([...ocultos].sort().join(",")).digest("hex");
-  return `${base}:o${digest.slice(0, 10)}`;
+export function chaveDoCacheDeX1(stageId: string, days: number): string {
+  return `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;
 }
 
 const X1_TTL_MS = 2 * 60 * 60 * 1000; // 2h, igual creative-performance
@@ -110,6 +109,19 @@ function respostaVazia(
   };
 }
 
+/**
+ * O payload do cache vira a resposta: corta o que a etapa escondeu e tira os
+ * campos internos do recálculo (`chavesDeVenda`, `valoresDeVenda`), que são de
+ * dentro de casa e não têm por que trafegar.
+ */
+function paraATela(payload: unknown, ocultos: string[]): Record<string, unknown> {
+  const d = payload as RespostaDeX1;
+  // Payload de uma versão anterior do cache não tem `linhas` no formato novo —
+  // devolve como veio em vez de estourar (o caminho stale serve payload antigo).
+  if (!Array.isArray(d?.linhas)) return payload as Record<string, unknown>;
+  return semCamposInternos(aplicarOcultos(d, ocultos)) as unknown as Record<string, unknown>;
+}
+
 export default fp(async function stageX1Routes(fastify) {
   fastify.get<{
     Params: z.infer<typeof paramsSchema>;
@@ -133,10 +145,11 @@ export default fp(async function stageX1Routes(fastify) {
     }
     const { days, refresh } = query.data;
 
-    // Recalculada assim que a etapa é lida: a lista de ocultos entra na chave.
-    let cacheKey = chaveDoCacheDeX1(stageId, days);
-    // Fora do try pro catch enxergar (serve-stale-on-error).
+    const cacheKey = chaveDoCacheDeX1(stageId, days);
+    // Fora do try pro catch enxergar (serve-stale-on-error) — o cache vencido
+    // também precisa sair cortado pelos ocultos da etapa.
     let cacheVelho: { payload: unknown; computedAt: Date } | null = null;
+    let ocultos: string[] = [];
 
     try {
       const [stage] = await fastify.db
@@ -151,7 +164,7 @@ export default fp(async function stageX1Routes(fastify) {
         .where(and(eq(funnelStages.id, stageId), eq(funnelStages.funnelId, funnelId)))
         .limit(1);
       if (!stage) return reply.code(404).send({ error: "Stage nao encontrado" });
-      cacheKey = chaveDoCacheDeX1(stageId, days, stage.x1Ocultos ?? []);
+      ocultos = stage.x1Ocultos ?? [];
 
       const [funnel] = await fastify.db
         .select({
@@ -185,7 +198,7 @@ export default fp(async function stageX1Routes(fastify) {
           cacheVelho = { payload: cached.payload, computedAt: cached.computedAt };
           if (!refresh && Date.now() - new Date(cached.computedAt).getTime() < X1_TTL_MS) {
             return reply.code(200).send({
-              ...(cached.payload as Record<string, unknown>),
+              ...paraATela(cached.payload, ocultos),
               _cache: { hit: true, computedAt: cached.computedAt },
             });
           }
@@ -295,7 +308,6 @@ export default fp(async function stageX1Routes(fastify) {
         vendas,
         faltaColunaDeTermo,
         chave,
-        ocultos: stage.x1Ocultos ?? [],
       });
 
       const payload: RespostaDeX1 = { stageId, days, moeda: conta.moeda, ...disparos };
@@ -315,13 +327,16 @@ export default fp(async function stageX1Routes(fastify) {
           set: { payload, computedAt: agora },
         });
 
-      return reply.code(200).send({ ...payload, _cache: { hit: false, computedAt: agora } });
+      return reply.code(200).send({
+        ...paraATela(payload, ocultos),
+        _cache: { hit: false, computedAt: agora },
+      });
     } catch (err) {
       // A Meta travou ou deu rate limit: o velho vale mais que um erro na tela.
       if (cacheVelho) {
         fastify.log.warn({ err }, "x1: servindo cache vencido");
         return reply.code(200).send({
-          ...(cacheVelho.payload as Record<string, unknown>),
+          ...paraATela(cacheVelho.payload, ocultos),
           _cache: { hit: true, stale: true, computedAt: cacheVelho.computedAt },
         });
       }
