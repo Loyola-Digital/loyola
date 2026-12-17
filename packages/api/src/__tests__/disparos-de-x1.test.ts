@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { montarDisparos } from "../utils/disparos-de-x1.js";
+import { modeloCasaComAEtapa, montarDisparos } from "../utils/disparos-de-x1.js";
 import type { ChaveDaEtapa } from "../services/funnel-match-code.js";
 
 const CHAVE: ChaveDaEtapa = { codigo: "dgpg05", sufixo: null, origem: "etapa" };
@@ -33,6 +33,47 @@ const base = {
   faltaColunaDeTermo: false,
   chave: CHAVE,
 };
+
+// A Meta recusa hífen em nome de modelo, mas o código do funil é escrito com
+// hífen. Sem apagar os separadores, nenhum disparo casaria com nenhuma etapa —
+// foi o que escondeu os 1.012 envios do `dgpg06_x1alu01_alunos` em 17/12/2026.
+describe("modeloCasaComAEtapa", () => {
+  it("casa dg-pg06 com dgpg06_x1alu01_alunos", () => {
+    expect(
+      modeloCasaComAEtapa("dgpg06_x1alu01_alunos", {
+        codigo: "dg-pg06",
+        sufixo: null,
+        origem: "etapa",
+      }),
+    ).toBe(true);
+  });
+
+  it("sufixo de fase também ignora separador", () => {
+    expect(
+      modeloCasaComAEtapa("dgpg06_vendas_principal_rc01", {
+        codigo: "dg-pg06",
+        sufixo: "vendas-principal",
+        origem: "funil-com-fase",
+      }),
+    ).toBe(true);
+  });
+
+  it("sufixo ausente no nome continua reprovando", () => {
+    expect(
+      modeloCasaComAEtapa("dgpg06_x1alu01_alunos", {
+        codigo: "dg-pg06",
+        sufixo: "vendas-principal",
+        origem: "funil-com-fase",
+      }),
+    ).toBe(false);
+  });
+
+  it("outro funil não casa", () => {
+    expect(
+      modeloCasaComAEtapa("dgpg05_imersao", { codigo: "dg-pg06", sufixo: null, origem: "etapa" }),
+    ).toBe(false);
+  });
+});
 
 describe("montarDisparos", () => {
   it("casa a venda pelo utm_term e deriva custo por venda", () => {

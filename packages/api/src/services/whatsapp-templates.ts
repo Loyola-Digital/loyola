@@ -38,6 +38,23 @@ const METRICAS = ["SENT", "DELIVERED", "READ", "CLICKED", "COST"];
 /** Teto de páginas de `message_templates` — 100 por página, 98 modelos hoje. */
 const MAX_PAGINAS = 20;
 
+/**
+ * `limit` dos `data_points` do `template_analytics`.
+ *
+ * Sem ele a Meta devolve 25 pontos — e são os 25 dias MAIS ANTIGOS da janela.
+ * Com os 30 dias que a aba pede, a primeira página termina duas semanas atrás e
+ * o disparo de ontem fica na página seguinte, que ninguém buscava: a tela dizia
+ * "nenhum disparo teve envio no período" com o disparo na conta.
+ *
+ * Medido em 17/12/2026 na conta `Awsales <> Danilo Gato`, janela de 30 dias e 9
+ * modelos `dgpg06`: sem `limit`, 25 pontos e `sent: 0` em tudo; com `limit=500`,
+ * 279 pontos e 1.602 envios — o mesmo total de seguir as 12 páginas na mão.
+ */
+const PONTOS_POR_PAGINA = 500;
+
+/** Teto de páginas do analítico — 60 dias × 10 modelos cabem em duas. */
+const MAX_PAGINAS_DE_ANALITICO = 10;
+
 const MAX_TENTATIVAS = 4;
 const BACKOFF_BASE_MS = 500;
 
@@ -164,12 +181,26 @@ export async function analiticoDeModelos(
   for (let i = 0; i < p.templateIds.length; i += LOTE_DE_MODELOS) {
     const lote = p.templateIds.slice(i, i + LOTE_DE_MODELOS);
     const ids = encodeURIComponent(JSON.stringify(lote));
-    const url =
+    let url: string | null =
       `${GRAPH_API_BASE}/${wabaId}/template_analytics` +
       `?start=${segundos(p.de)}&end=${segundos(p.ate)}&granularity=DAILY` +
-      `&metric_types=${metricas}&template_ids=${ids}`;
+      `&metric_types=${metricas}&template_ids=${ids}&limit=${PONTOS_POR_PAGINA}`;
 
-    for (const [id, analitico] of normalizarAnalitico(await buscar(url, token))) {
+    // As páginas do lote entram juntas no normalizador: o mesmo modelo aparece
+    // em mais de uma, e normalizar página a página sobrescreveria os dias da
+    // anterior em vez de somá-los.
+    const blocos: unknown[] = [];
+    for (let pagina = 0; url && pagina < MAX_PAGINAS_DE_ANALITICO; pagina++) {
+      const raw = objeto(await buscar(url, token));
+      const desta = lista(raw.data);
+      blocos.push(...desta);
+      // O `paging.next` vem mesmo na última página; página sem ponto é o fim.
+      const temPonto = desta.some((b) => lista(objeto(b).data_points).length > 0);
+      const proxima = objeto(raw.paging).next;
+      url = temPonto && typeof proxima === "string" && proxima.length > 0 ? proxima : null;
+    }
+
+    for (const [id, analitico] of normalizarAnalitico({ data: blocos })) {
       total.set(id, analitico);
     }
   }

@@ -37,8 +37,14 @@ import { businessToday, inicioDaJanela } from "../utils/sale-date.js";
 
 export const X1_SCOPE = "x1";
 
-/** Subir isto invalida todo cache de X1 sem apagar linha nenhuma. */
-export const VERSAO_DO_CACHE_X1 = "v1";
+/**
+ * Subir isto invalida todo cache de X1 sem apagar linha nenhuma.
+ *
+ * v2: o analítico passou a seguir a paginação dos `data_points` (ver
+ * `PONTOS_POR_PAGINA`). Sem subir a versão, as 2h de cache serviriam o
+ * "sem-disparo" errado depois do deploy.
+ */
+export const VERSAO_DO_CACHE_X1 = "v2";
 
 export function chaveDoCacheDeX1(stageId: string, days: number): string {
   return `${stageId}:${days}:${VERSAO_DO_CACHE_X1}`;

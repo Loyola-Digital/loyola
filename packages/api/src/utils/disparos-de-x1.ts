@@ -17,6 +17,9 @@
  *    com o motivo, em vez de uma tabela de zeros.
  * 5. **Modelo sem envio no período sai da tabela** — o acervo inteiro da conta
  *    com zeros não é informação.
+ * 6. **Hífen não existe em nome de modelo.** A chave da etapa é `dg-pg06` e o
+ *    modelo é `dgpg06_...`; o casamento por nome apaga os separadores dos dois
+ *    lados (`modeloCasaComAEtapa`), senão nada casa nunca.
  */
 
 import { campanhaCasaComAEtapa, type ChaveDaEtapa } from "../services/funnel-match-code.js";
@@ -83,6 +86,27 @@ export interface EntradaDeDisparos {
   chave: ChaveDaEtapa;
 }
 
+/**
+ * O nome do modelo sem separador, para casar com a chave da etapa.
+ *
+ * A Meta só aceita `[a-z0-9_]` em nome de modelo de mensagem — hífen é
+ * recusado no cadastro. A chave da etapa vem do código do funil, que é escrito
+ * com hífen (`dg-pg06`) porque é assim que a campanha da Meta se chama. Logo
+ * `dgpg06_x1alu01_alunos`.includes("dg-pg06") é sempre falso: sem apagar os
+ * separadores dos dois lados, NENHUM disparo casaria com NENHUMA etapa.
+ */
+function semSeparadores(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** Mesma regra de `campanhaCasaComAEtapa`, cega a hífen e underscore. Pura. */
+export function modeloCasaComAEtapa(nome: string, chave: ChaveDaEtapa): boolean {
+  if (!chave.codigo) return false;
+  const n = semSeparadores(nome);
+  if (!n.includes(semSeparadores(chave.codigo))) return false;
+  return chave.sufixo ? n.includes(semSeparadores(chave.sufixo)) : true;
+}
+
 function normalizar(termo: string | null | undefined): string | null {
   const t = (termo ?? "").trim().toLowerCase();
   return t.length > 0 ? t : null;
@@ -127,7 +151,7 @@ export function montarDisparos(p: EntradaDeDisparos): DisparosDaEtapa {
     // melhor que o disparo desaparecer da etapa sem dizer nada.
     const casa = campaign
       ? campanhaCasaComAEtapa(campaign, p.chave)
-      : campanhaCasaComAEtapa(modelo.name, p.chave);
+      : modeloCasaComAEtapa(modelo.name, p.chave);
     if (!casa) continue;
 
     const semVenda: MotivoSemVenda | null =
