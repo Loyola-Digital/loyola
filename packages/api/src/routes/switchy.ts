@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq, and, asc, desc } from "drizzle-orm";
+import { eq, and, asc, count, desc } from "drizzle-orm";
 import fp from "fastify-plugin";
 import {
   projects,
@@ -106,6 +106,9 @@ const updateLinkBodySchema = z.object({
 
 const historyQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(200).optional(),
+  // Paginação: sem ela a tela mostrava só os 50 mais recentes e os outros
+  // sumiam em silêncio — o `dg-pg06-dez-26` tinha 120 links gerados.
+  offset: z.coerce.number().int().min(0).optional(),
   funnelId: z.string().uuid().optional(),
 });
 
@@ -626,6 +629,7 @@ export default fp(async function switchyRoutes(fastify) {
     }
 
     const limit = queryResult.data.limit ?? 50;
+    const offset = queryResult.data.offset ?? 0;
     const { funnelId } = queryResult.data;
 
     // Filtra por funil quando presente (links vivem dentro da página do funil).
@@ -636,14 +640,23 @@ export default fp(async function switchyRoutes(fastify) {
         )
       : eq(switchyShortenedLinks.projectId, paramResult.data.projectId);
 
-    const links = await fastify.db
-      .select()
-      .from(switchyShortenedLinks)
-      .where(where)
-      .orderBy(desc(switchyShortenedLinks.createdAt))
-      .limit(limit);
+    // `total` é o que permite paginar: sem ele a tela não sabe se a página
+    // cheia é a última ou se há mais link atrás.
+    const [links, [contagem]] = await Promise.all([
+      fastify.db
+        .select()
+        .from(switchyShortenedLinks)
+        .where(where)
+        .orderBy(desc(switchyShortenedLinks.createdAt))
+        .limit(limit)
+        .offset(offset),
+      fastify.db
+        .select({ total: count() })
+        .from(switchyShortenedLinks)
+        .where(where),
+    ]);
 
-    return { links };
+    return { links, total: contagem?.total ?? links.length };
   });
 
   // ---- PUT /api/projects/:projectId/switchy/links/history/:linkId ----
