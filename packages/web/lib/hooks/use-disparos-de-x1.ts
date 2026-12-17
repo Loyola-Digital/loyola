@@ -64,8 +64,14 @@ export interface DisparosDeX1 {
     vendas: number | null;
     faturamento: number | null;
   };
-  /** Escondidos nesta etapa. Fora da tabela e dos totais, aqui para desfazer. */
-  ocultos: DisparoOculto[];
+  /**
+   * Escondidos nesta etapa. Fora da tabela e dos totais, aqui para desfazer.
+   *
+   * Opcional porque a API pode servir um payload gravado por uma versão anterior
+   * do cache — é o que o caminho stale-on-error faz quando a Meta está fora do
+   * ar. Quem lê usa `?? []`.
+   */
+  ocultos?: DisparoOculto[];
   vazio: "sem-codigo" | "sem-credencial" | "sem-disparo" | "tudo-oculto" | null;
   _cache?: { hit: boolean; stale?: boolean; computedAt: string };
 }

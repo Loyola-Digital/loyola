@@ -271,6 +271,10 @@ export function X1DisparosTable({
   const updateStage = useUpdateStage(projectId, funnelId, stageId);
   const ocultosDaEtapa = stage?.x1Ocultos ?? [];
 
+  // `?? []` porque a API pode servir um payload de uma versão anterior do cache
+  // (é o que o stale-on-error faz quando a Meta cai), e ele não tem o campo.
+  const ocultosNaTela = data?.ocultos ?? [];
+
   const salvar = (lista: string[]) => updateStage.mutate({ x1Ocultos: lista });
   // Sem a etapa carregada não dá para gravar sem risco de apagar o que já existe.
   const podeMexer = Boolean(stage) && !updateStage.isPending;
@@ -281,9 +285,9 @@ export function X1DisparosTable({
     ? (templateId: string) => salvar(ocultosDaEtapa.filter((id) => id !== templateId))
     : null;
   const devolverTodos =
-    podeMexer && data?.ocultos.length
+    podeMexer && ocultosNaTela.length > 0
       ? () => {
-          const devolvidos = new Set(data.ocultos.map((o) => o.templateId));
+          const devolvidos = new Set(ocultosNaTela.map((o) => o.templateId));
           salvar(ocultosDaEtapa.filter((id) => !devolvidos.has(id)));
         }
       : null;
@@ -324,7 +328,7 @@ export function X1DisparosTable({
           </p>
         </div>
         <PainelDeOcultos
-          ocultos={data.ocultos}
+          ocultos={ocultosNaTela}
           onDevolver={devolver}
           onDevolverTodos={devolverTodos}
         />
@@ -412,7 +416,7 @@ export function X1DisparosTable({
       </div>
 
       <PainelDeOcultos
-        ocultos={data.ocultos}
+        ocultos={ocultosNaTela}
         onDevolver={devolver}
         onDevolverTodos={devolverTodos}
       />
