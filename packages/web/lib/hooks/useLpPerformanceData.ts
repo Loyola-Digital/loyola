@@ -103,6 +103,8 @@ export function useLpPerformanceData({
   // creative-performance traz `lpPorAnuncio` (18.83) e `lpBreakdown` (18.46).
   // Story 18.81: MESMA query da tabela de Criativos (queryKey compartilhada) —
   // um request por página, e o Atualizar recomputa as duas de uma vez.
+  // Story 18.115: com `venda` (etapa de Vendas) a query é OUTRA — chave própria
+  // e sem consumir o Atualizar dos Criativos, que segue no ingresso.
   const creativesQuery = useQuery<StageCreativePerformanceResponse, Error>({
     ...opcoesDaQueryCreativePerformance(apiClient, funnelId, stageId, days, venda),
     enabled: !!funnelId && !!stageId,

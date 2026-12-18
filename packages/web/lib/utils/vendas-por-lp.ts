@@ -48,7 +48,8 @@ export const MOTIVO_SEM_VENDAS_POR_LP: Record<Exclude<EstadoDasVendasPorLp, "ok"
 /**
  * Story 18.115 — o que a coluna de venda conta. Na Captação Paga é o ingresso
  * (planilha `capture`); na etapa de Vendas, o Produto Principal (planilha
- * `main_product` — a API escolhe pelo tipo da etapa). O TMB não entra.
+ * `main_product` — a tabela de LPs da etapa de Vendas pede com
+ * `?venda=produto_principal`; sem o pedido, a API lê a `capture`). O TMB não entra.
  */
 export type ProdutoDaVenda = "ingresso" | "produto_principal";
 
