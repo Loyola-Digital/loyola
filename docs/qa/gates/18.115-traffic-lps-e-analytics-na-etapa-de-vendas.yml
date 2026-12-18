@@ -1,124 +1,88 @@
 schema: 1
 story: '18.115'
 story_title: 'LPs das campanhas e Analytics (Plausible/GA4) na etapa de Vendas'
-gate: CONCERNS
+gate: PASS
 status_reason: >-
-  Gate de 759e7d45..3178f2c1 sobre origin/main bfaeb065. AC1 a AC5 atendidas no código. A resposta ao C2 se confirma: a
-  tabela de Criativos ("Produto de Captação") fica idêntica ao main na URL, na queryKey, na chave do cache e no Atualizar.
-  O fio da tela até a URL, porém, não tem teste: com a seção de LPs sem `?venda=produto_principal`, a suíte inteira da web
-  passa 3137/3137 (TEST-001, medium). Nesse caso a tabela mostraria o ingresso com o rótulo "Vendas".
+  Re-gate de 45f3c5ba (base origin/main bfaeb065). O teste novo leva a seção real até a URL e fecha TEST-001 e TEST-002:
+  os 4 mutantes que sobreviviam caem agora, e 2 novos também. DOC-001 está corrigido, e a 18.107 saiu do delta. O código
+  de produção só mudou em comentários. Ficam abertos dois achados low: PERF-001, aceito, e REL-001, com o @devops. Faltam a
+  conferência visual e a validação em produção.
 reviewer: 'Quinn'
-updated: '2026-12-18T17:55:47Z'
+updated: '2026-12-18T18:06:13Z'
 pr: null
 branch: 'feat/18.115-lps-e-analytics-na-etapa-de-vendas (base origin/main bfaeb065)'
-commits: ['759e7d45', '3178f2c1']
+commits: ['759e7d45', '3178f2c1', '45f3c5ba']
 coderabbit_status: 'SKIPPED (CLI não disponível nesta máquina macOS)'
 
+history:
+  - gate: CONCERNS
+    at: '2026-12-18T17:55:47Z'
+    commit: '3178f2c1'
+    reason: 'TEST-001 (medium): M-W1/M-W2 sobreviviam à suíte inteira da web; TEST-002, DOC-001, PERF-001, REL-001 low.'
+  - gate: PASS
+    at: '2026-12-18T18:06:13Z'
+    commit: '45f3c5ba'
+    reason: 'TEST-001/TEST-002/DOC-001 fechados; mutantes M-W1, M-W2, M-W4, M-W6, M-W8, M-W9 mortos.'
+
 top_issues:
-  - id: 'TEST-001'
-    severity: medium
-    finding: >-
-      Nenhum teste cobre o pedido entre a seção e a URL. Dois mutantes passam a suíte inteira da web (3137/3137). M-W1:
-      `useLpPerformanceData.ts:107` sem o `venda` em `opcoesDaQueryCreativePerformance`. M-W2:
-      `useStageCreativePerformance.ts:177` sem o `venda` nos argumentos de `montarUrlCreativePerformance`, com a queryKey
-      ainda separada. O teste da story confere a queryKey, a URL de `montarUrlCreativePerformance` chamada direto e o
-      literal `venda: stageType === "sales" ? …` em `launch-dashboard.tsx`. Não confere a URL que o `queryFn` monta.
-      Cenário: a etapa ee2a0783… (dg-pg02) tem `capture` e `main_product`. Com M-W1 ou M-W2, a tabela de LPs mostra as
-      vendas do INGRESSO em "Vendas Únicas"/"CPA Único", com tooltip de "Produto Principal". Na a70294e5…, que só tem
-      `main_product`, aparece "Conecte a planilha do Produto Principal". É o mesmo rótulo falso do C2, na direção contrária.
-    suggested_action: >-
-      (1) Chamar `opcoesDaQueryCreativePerformance(spy, "f", "s", 30, "produto_principal").queryFn()` e conferir que o spy
-      recebeu `…&venda=produto_principal`, e que sem o pedido recebeu a URL de sempre. (2) Renderizar
-      `LpPerformanceSection stageType="sales"` com `apiClient` mockado (o harness da 18.112 já faz isso) e conferir a URL
-      pedida. Rodar M-W1 e M-W2 de novo: os dois têm que cair.
-  - id: 'TEST-002'
-    severity: low
-    finding: >-
-      Dois fios de AC sem teste. M-W6: `sales-stage-view.tsx:65-67` sem o `setAba(abaInicialDaEtapaDeVendas(…))`, e o
-      `?tab=ga4` deixa de abrir a Analytics (AC4). O teste cobre só a função pura. M-W4:
-      `lp-performance-table.tsx:1089` com "ingressos únicos" fixo, e a nota do Total da Consolidada diz "ingressos" na
-      etapa de Vendas (Decisão 3). Os dois passam 3137/3137.
-    suggested_action: 'Um teste de fio para cada um: o arquivo lido com regex do `setAba(...get("tab"))`, e um render com `visitasDasLps` que mostre a nota do Total com "vendas únicas".'
-  - id: 'DOC-001'
-    severity: low
-    finding: >-
-      Comentários e registro desatualizados. `faixas-por-lp-18107.test.ts:272` diz "Story 18.115 subiu para v11", mas o
-      cache está em v10. O Dev Agent Record afirma que "o teste da 18.107 voltou ao original", e o diff ainda troca o
-      `toMatch(/… = "v10"/)` por `>= 10`. O arquivo também não está na File List. `web/lib/utils/vendas-por-lp.ts:51`
-      diz "a API escolhe pelo tipo da etapa", o que deixou de valer na 0.5. `useLpPerformanceData.ts:104-105` diz "queryKey
-      compartilhada — um request por página". Na etapa de Vendas a queryKey é própria.
-    suggested_action: 'Voltar o teste da 18.107 ao original, ou corrigir o comentário e pôr o arquivo na File List. Atualizar os dois comentários do web.'
   - id: 'PERF-001'
     severity: low
     finding: >-
-      Antes, a tela de Vendas só chamava `creative-performance` nas 2 etapas com `capture`. Agora toda etapa de Vendas com
-      campanhas chama: a busca da Meta no nível anúncio, com cache de 2 h. Nas 2 etapas com `capture`, são duas entradas
-      de cache e duas buscas da Meta das mesmas campanhas (`captacao` e `produto_principal`). Com `?tab=ga4`, a primeira
-      renderização ainda é o Dashboard (`useState("dashboard")` + efeito), então os pedidos saem mesmo assim.
-    suggested_action: 'Aceitável no volume atual (10 etapas com campanhas). Acompanhar o tempo da rota depois do deploy.'
+      Toda etapa de Vendas com campanhas passa a chamar `creative-performance`, que busca na Meta no nível anúncio, com
+      cache de 2 h. Nas 2 etapas com `capture`, são duas entradas de cache, uma por pedido. Com `?tab=ga4`, os pedidos do
+      Dashboard saem antes de a aba trocar.
+    suggested_action: 'Aceito pelo @dev (0.7). Acompanhar o tempo da rota depois do deploy.'
   - id: 'REL-001'
     severity: low
-    finding: >-
-      Contrato 73 → 74, com ordem de deploy API → web. Com a API atrás, ela ignora `?venda=`, e a tabela mostra o ingresso
-      ou "Conecte a planilha do Produto Principal" (está documentado, e o banner da 29.46 avisa). Já houve colisão de
-      número de contrato entre PRs paralelas (65, 67/68).
-    suggested_action: '@devops: antes do merge, conferir que nenhuma PR aberta também usa o 74, e conferir o `contract` no /api/health antes de publicar o web.'
+    finding: 'Contrato 73 → 74, com a ordem de deploy API → web. Já houve colisão de número entre PRs paralelas (65, 67/68).'
+    suggested_action: '@devops: conferir que nenhuma PR aberta também usa o 74 e conferir o `contract` no /api/health antes de publicar o web.'
 waiver: { active: false }
+
+closed_issues:
+  - id: 'TEST-001'
+    closed_by: >-
+      `lps-na-etapa-de-vendas-fio-18115.test.tsx`: `queryFn` com `apiClient` espião, `useLpPerformanceData` com `venda`, e
+      a `LpPerformanceSection` real em `sales` (URL termina em `&venda=produto_principal`) e em `paid` (sem `venda=`).
+      M-W1 e M-W2 caem.
+  - id: 'TEST-002'
+    closed_by: 'A nota do Total é renderizada nos dois modos (M-W4 cai). O fio do `?tab=` (`useEffect` + `Tabs` controlado) é lido do arquivo (M-W6 cai).'
+  - id: 'DOC-001'
+    closed_by: '`faixas-por-lp-18107.test.ts` voltou ao do origin/main (`git diff origin/main...HEAD` vazio nele). Os comentários de `web/lib/utils/vendas-por-lp.ts:48-53` e `useLpPerformanceData.ts:106-107` foram corrigidos.'
 
 checks:
   code_review: >-
-    PASS. A API (`stage-creative-performance.ts:120-127, 138-139, 356-358, 481-493`) escolhe a planilha pelo pedido, e
-    `inArray` + `escolherPlanilhaDaVendaPorLp` equivalem ao `eq("capture").limit(1)` de antes quando o pedido é
-    `captacao`. M-A5, que busca as duas no SQL, é equivalente: a escolha filtra pelo subtipo. A chave de `captacao` é
-    byte a byte a de antes (`${stageId}:${days}:v10`), e a de `produto_principal` começa por `${stageId}:`. Por isso
-    `esquecerCreativePerformanceDaEtapa` (LIKE do prefixo, chamado nas 4 escritas de `stage-sales-spreadsheets.ts`) e o
-    `invalidate-cache` (apaga o escopo inteiro) limpam as duas. No web, a seção só monta com `campaignIds.length > 0`, e o
-    `TabsContent` `ga4` usa o mesmo `Ga4StageTab`, com o `ga4PageFilter` da própria etapa.
+    PASS. Entre 3178f2c1 e 45f3c5ba, o código de produção só mudou em comentários (`useLpPerformanceData.ts` e
+    `web/lib/utils/vendas-por-lp.ts`). O resto da revisão da iteração 1 continua valendo: a API escolhe a planilha pelo
+    pedido, e a chave de `captacao` é a de antes; `produto_principal` fica sob o prefixo da etapa.
   c2_independente: >-
-    CONFIRMADO. A tabela de Criativos da tela de Vendas segue este caminho: `sales-stage-view.tsx` → `StageSalesSection
-    subtype="capture"` → `StageCreativePerformanceTable` → `useStageCreativePerformance.ts:207`. Esse ponto chama
-    `opcoesDaQueryCreativePerformance(apiClient, funnelId, stageId, days)` sem o 5º argumento. Daí vêm a queryKey
-    `[CHAVE, f, s, days]` (a do main), a URL `?days=N` (a do main) e o `consumir(chaveDeRecomputo)` de antes. Na API, sem
-    `venda`, o padrão `captacao` dá a chave e a planilha `capture` do main. Outros consumidores: `meta-ads-teste-section.tsx:1176`
-    (sem `venda`), as 2 `<LpPerformanceSection>` de `launch-dashboard.tsx` (o `LaunchDashboard` não renderiza etapa
-    `sales`: `page.tsx:194` sai antes) e o `RefreshDataButton` (`chaveDaQueryKey` exige 4 elementos, e a tela de Vendas
-    não tem o botão). Ninguém faz `setQueryData`/`getQueryData` exato na chave. `packages/mcp` não consome a rota.
-  ac4_consolidada: >-
-    CONFIRMADO. `useVisitasDasLps` → `visitas-da-lp` → o bloco `paginas` usa `decidirFonteDasPaginas`
-    (`api/src/utils/visitas-da-lp.ts:89-98`), que passa `filtro: "-"`. O filtro de página da etapa nunca entra. Sem site
-    Plausible e com GA4, a resposta é `ga4_pendente` (`:136-137`).
+    CONFIRMADO (iteração 1, sem mudança de código desde então). A tabela de Criativos fica idêntica ao main na URL, na
+    queryKey de 4 elementos, na chave `${stageId}:${days}:v10`, na planilha `capture` e no consumo do Atualizar. O teste
+    novo também prova, pela seção real em `paid`, que nenhum `venda=` sai fora da etapa de Vendas.
+  ac4_consolidada: 'CONFIRMADO. `decidirFonteDasPaginas` passa `filtro: "-"`; sem Plausible e com GA4 → `ga4_pendente`.'
   unit_tests: >-
-    PASS com ressalva (TEST-001). API: 58/58 nos 3 arquivos da story. Suíte inteira: 5954 verdes e 10 falhas, nos 5
-    arquivos conhecidos do main (funnel-stages-lead-inputs 3, projects 3, schema 2, instagram 1, instagram-routes 1). Web:
-    3137/3137 em 208 arquivos, com --testTimeout=60000.
-  acceptance_criteria: >-
-    AC1 PASS (a seção só aparece com campanhas, colunas da Paga sem faixa: `deveMostrarColunasDeFaixa("sales")` = false;
-    Hot/Cold e Vídeo/Estático; sem Leads). AC2 PASS. AC3 PASS (M-W5 e M-W7 caem). AC4 PASS no código, mas o fio do
-    `?tab=` não tem teste (TEST-002). AC5 PASS (74, com nota; v10). AC6 PARCIAL: a "URL com/sem o pedido" está testada só
-    na função pura, não no `queryFn` (TEST-001).
-  no_regressions: >-
-    PASS. As expectativas antigas que mudaram (18.83, 18.104 e 18.107) passaram a aceitar o argumento novo, e as três
-    seguem passando. A 18.107 ficou mais frouxa do que precisa (DOC-001).
-  security: 'PASS. Parâmetro fechado em `z.enum`. Sem dado novo exposto. O guest-guard da rota não mudou.'
-  api_contract: 'PASS. v74, com nota completa. Ordem de deploy API → web (REL-001).'
+    PASS. Web 3143/3143 em 209 arquivos (--testTimeout=60000). API 58/58 nos 3 arquivos da story. A suíte inteira da API
+    (iteração 1, sem mudança de produção na API desde então) deu 5954 verdes e 10 falhas, nos 5 arquivos já conhecidos do
+    main.
+  acceptance_criteria: 'PASS. AC1–AC6. O AC6 agora inclui a URL que o `queryFn` monta e o fio da tela até a rota.'
+  no_regressions: 'PASS. O teste da 18.107 saiu do delta. As expectativas da 18.83 e da 18.104 aceitam o argumento novo e passam.'
+  security: 'PASS. `venda` em `z.enum`; nenhum dado novo exposto.'
+  api_contract: 'PASS. v74 com a nota; ordem de deploy API → web (REL-001).'
 
 meta_api_impact:
   adds_meta_calls: YES
-  evidence: >-
-    A tabela de LPs da etapa de Vendas chama `creative-performance` (Meta no nível anúncio, cache de 2 h por
-    etapa×dias×pedido). Nas 2 etapas com `capture`, é uma segunda entrada além da dos Criativos (PERF-001).
+  evidence: 'A tabela de LPs da etapa de Vendas chama `creative-performance`, com cache de 2 h por etapa×dias×pedido (PERF-001).'
 
 technical_gates:
-  typecheck: '`tsc --noEmit` api e web: exit 0, sem saída.'
-  lint: '`eslint` nos arquivos do delta (web e api): sem aviso.'
+  typecheck: '`tsc --noEmit` web: exit 0 (re-gate). API: exit 0 (iteração 1; sem mudança de produção na API desde então).'
+  lint: '`eslint` dos arquivos do delta: sem aviso.'
   api_tests: '58/58 da story; suíte inteira 5954 verdes, 10 falhas pré-existentes do main (5 arquivos)'
-  web_tests: '3137/3137 (208 arquivos), --testTimeout=60000'
+  web_tests: '3143/3143 (209 arquivos), --testTimeout=60000'
   build: 'Não rodado pelo QA (o Dev Agent Record diz verde).'
 
 verified_by_qa:
   mutantes:
-    - 'Web (suíte inteira, 3137 testes, com `git diff --quiet` limpo no fim): M-W1 SOBREVIVE (TEST-001). M-W2 SOBREVIVE (TEST-001). M-W3 SOBREVIVE (o pedido de LPs consome o Atualizar), mas sem efeito na tela: a tela de Vendas não tem o botão, e o `invalidate-cache` apaga o escopo inteiro. M-W4 SOBREVIVE (TEST-002). M-W5 MORTO. M-W6 SOBREVIVE (TEST-002). M-W7 MORTO.'
-    - 'API (3 arquivos, 58 testes, rodados em bash porque o zsh não separa as palavras da lista de arquivos): M-A0 controle (comentário) SOBREVIVE. M-A1 chave sem o pedido MORTO. M-A2 chave igual para os dois pedidos MORTO. M-A3 subtipos fixos MORTO. M-A4 planilha fixa em produto_principal MORTO. M-A5 SQL com os dois subtipos SOBREVIVE (equivalente).'
+    - 'Re-gate, web, suíte inteira (3143), rodado em bash, com `git status` limpo no fim: M-W1 (hook sem `venda`) MORTO, 2 falhas. M-W2 (`queryFn` sem `venda` na URL) MORTO, 3. M-W4 (unidade fixa "ingressos únicos") MORTO, 1. M-W6 (sem `setAba` do `?tab=`) MORTO, 1. M-W8 (seção pede o Produto Principal em qualquer etapa) MORTO, 2. M-W9 (`montarUrlCreativePerformance` ignora `venda`) MORTO, 4.'
+    - 'Iteração 1: web M-W5/M-W7 mortos; M-W3 sobrevive sem efeito na tela (a tela de Vendas não tem o Atualizar, e o `invalidate-cache` apaga o escopo inteiro). API M-A1..A4 mortos; M-A5 equivalente; controle M-A0 ok.'
   not_verified:
     - 'Visual da tela de Vendas (seção, aviso sem campanhas, aba Analytics, `?tab=ga4`).'
     - 'Produção, depois do deploy: vendas por LP da a70294e5… contra `n8n-kiwify-produto`; a tabela de Criativos da db38a12a…/ee2a0783… com os números de antes.'
