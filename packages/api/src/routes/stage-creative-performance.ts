@@ -8,7 +8,7 @@
  */
 
 import { z } from "zod";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import fp from "fastify-plugin";
 import {
   funnels,
@@ -42,7 +42,9 @@ import { montarLpPorAnuncio } from "../utils/lp-por-anuncio.js";
 import { CREATIVE_PERF_SCOPE } from "../utils/cache-da-creative-performance.js";
 import {
   atribuirVendasAosAnuncios,
+  escolherPlanilhaDaVendaPorLp,
   estadoDaAtribuicao,
+  subtiposDaVendaPorLp,
   type VendasPorLpDaEtapa,
 } from "../utils/vendas-por-lp.js";
 import { recortarLinhasPelaJanela } from "../utils/janela-das-linhas.js";
@@ -103,10 +105,15 @@ import {
  * resposta sem o campo, e as colunas de faixa mostrariam o aviso de API atrás
  * por até 2 h depois do deploy.
  *
+ * `:v11` (Story 18.115) = na etapa de Vendas, a venda por LP sai da planilha
+ * do Produto Principal (`main_product`), não da `capture` que ela não tem. Sem
+ * subir, o cache serviria a etapa de Vendas com `sem_planilha` por até 2 h
+ * depois do deploy.
+ *
  * A troca esfria também a tabela de Criativos (mesma entrada): a primeira
  * abertura depois do deploy paga a Meta ao vivo.
  */
-export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10";
+export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v11";
 
 export function chaveDoCacheCreativePerformance(stageId: string, days: number): string {
   return `${stageId}:${days}:${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
@@ -459,16 +466,22 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         const planilhasDeLeads = await buscarPlanilhasDeLeads(fastify.db, stageId);
         const leadsSheet = planilhasDeLeads.length > 0;
 
-        const [salesSheet] = await fastify.db
-          .select()
-          .from(stageSalesSpreadsheets)
-          .where(
-            and(
-              eq(stageSalesSpreadsheets.stageId, stageId),
-              eq(stageSalesSpreadsheets.subtype, "capture"),
+        // Story 18.115: a planilha de venda depende da etapa — `capture` na
+        // Captação, Produto Principal (`main_product`, senão `sales`) na etapa
+        // de Vendas. A atribuição abaixo é a mesma para as duas.
+        const subtiposDaVenda = subtiposDaVendaPorLp(stage.stageType);
+        const salesSheet = escolherPlanilhaDaVendaPorLp(
+          await fastify.db
+            .select()
+            .from(stageSalesSpreadsheets)
+            .where(
+              and(
+                eq(stageSalesSpreadsheets.stageId, stageId),
+                inArray(stageSalesSpreadsheets.subtype, [...subtiposDaVenda]),
+              ),
             ),
-          )
-          .limit(1);
+          stage.stageType,
+        );
 
         // 5. Indices de adId → leads/revenue/utmTerm. Vazios quando nao ha
         // planilhas — nesse caso retornamos so spend/impressions/clicks do Meta.

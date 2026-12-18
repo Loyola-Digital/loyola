@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Settings2, BarChart3, FileSpreadsheet, MessageCircle, Plus, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,9 @@ import { ManualPixSalesSection } from "./manual-pix-sales-section";
 import { SalesStagePublicosSection } from "./sales-stage-publicos-section";
 import { ManualSaleDialog } from "./manual-sale-dialog";
 import { X1DisparosTable } from "./x1-disparos-table";
+import { LpPerformanceSection } from "./launch-dashboard";
+import { Ga4StageTab } from "./ga4-stage-tab";
+import { abaInicialDaEtapaDeVendas } from "./abas-da-etapa-de-vendas";
 import { useFunnelAdsetsMap } from "@/lib/hooks/use-funnel-adsets-map";
 import { toast } from "sonner";
 import type { FunnelCampaign, FunnelStage, ManualSale } from "@loyola-x/shared";
@@ -55,6 +58,13 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
   const [editingSale, setEditingSale] = useState<ManualSale | null>(null);
 
   const updateStage = useUpdateStage(projectId, funnelId, stage.id);
+
+  // Story 18.115: `?tab=ga4` abre a Analytics aqui também (o mesmo link da
+  // Captação). Lido depois de montar: no servidor não há URL de navegador.
+  const [aba, setAba] = useState("dashboard");
+  useEffect(() => {
+    setAba(abaInicialDaEtapaDeVendas(new URLSearchParams(window.location.search).get("tab")));
+  }, []);
 
   // Etapa sales tem campanhas Meta próprias (vinculadas via settings) pra
   // calcular ROAS/CPA/CPL cruzando com a planilha de vendas.
@@ -177,7 +187,7 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
       </div>
 
       {/* Tabs: Dashboard | Planilha */}
-      <Tabs defaultValue="dashboard" className="w-full">
+      <Tabs value={aba} onValueChange={setAba} className="w-full">
         <TabsList>
           <TabsTrigger value="dashboard" className="gap-1.5">
             <BarChart3 className="h-3.5 w-3.5 text-primary" />
@@ -200,6 +210,13 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
           <TabsTrigger value="mautic" className="gap-1.5">
             <Mail className="h-3.5 w-3.5 text-primary" />
             Mautic
+          </TabsTrigger>
+          {/* Story 18.115: a mesma aba Analytics da Captação (Plausible ou
+              GA4). O filtro de página é o DESTA etapa: aqui entram as LPs de
+              venda principal. `value` "ga4" pelo mesmo motivo do menu de abas. */}
+          <TabsTrigger value="ga4" className="gap-1.5">
+            <BarChart3 className="h-3.5 w-3.5 text-orange-500" />
+            Analytics
           </TabsTrigger>
         </TabsList>
 
@@ -230,6 +247,16 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
             projectId={projectId}
             funnelId={funnelId}
             stageId={stage.id}
+          />
+          {/* Story 18.115 — as LPs das campanhas Meta da etapa, com a venda do
+              Produto Principal atribuída pelo co=. A Consolidada lê o Plausible
+              pelo filtro de página da aba Analytics desta etapa. */}
+          <LpPerformanceSection
+            projectId={projectId}
+            funnelId={funnelId}
+            stageId={stage.id}
+            days={days}
+            stageType={stage.stageType}
           />
           {/* Aplicações por dia (captação do comercial) — ao lado do volume de
               vendas. Uma linha por planilha de aplicação do funil (ex.: form com
@@ -401,6 +428,10 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
 
         <TabsContent value="mautic" className="mt-6">
           <MauticStageTab projectId={projectId} funnelId={funnelId} stageId={stage.id} />
+        </TabsContent>
+
+        <TabsContent value="ga4" className="mt-6">
+          <Ga4StageTab projectId={projectId} funnelId={funnelId} stageId={stage.id} />
         </TabsContent>
       </Tabs>
 

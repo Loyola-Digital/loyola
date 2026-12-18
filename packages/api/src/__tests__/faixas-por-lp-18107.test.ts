@@ -269,7 +269,9 @@ describe("Story 18.107 — fio da rota", () => {
   });
 
   it("AC7: a chave do cache subiu (payload novo)", () => {
-    expect(rota).toMatch(/VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10"/);
+    // Story 18.115 subiu para v11: a 18.107 só exige ter chegado à v10.
+    const versao = rota.match(/VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v(\d+)"/)?.[1];
+    expect(Number(versao)).toBeGreaterThanOrEqual(10);
   });
 });
 

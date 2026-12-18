@@ -130,3 +130,26 @@ export function atribuirVendasAosAnuncios(
   const fora = (chaves: Set<string>) => [...chaves].filter((c) => !chavesAtribuidas.has(c)).length;
   return { porAnuncio, semValor: fora(chavesSemValor), semAnuncio: fora(chavesSemAnuncio) };
 }
+
+/**
+ * Story 18.115 — de qual planilha de venda sai a venda por LP, em ordem de
+ * preferência. Na Captação a venda é o ingresso (`capture`). Na etapa de
+ * Vendas é o Produto Principal (`main_product`). O TMB fica de fora: outra
+ * planilha, outro layout (decisão 2 da story) — com TMB, o total da tabela de
+ * LPs fica abaixo do card "Produto Principal", que soma `main_product,tmb`.
+ */
+export function subtiposDaVendaPorLp(stageType: string | null | undefined): readonly string[] {
+  return stageType === "sales" ? ["main_product"] : ["capture"];
+}
+
+/** A primeira planilha da etapa na ordem de `subtiposDaVendaPorLp`. */
+export function escolherPlanilhaDaVendaPorLp<T extends { subtype: string }>(
+  planilhas: readonly T[],
+  stageType: string | null | undefined,
+): T | undefined {
+  for (const subtipo of subtiposDaVendaPorLp(stageType)) {
+    const achada = planilhas.find((p) => p.subtype === subtipo);
+    if (achada) return achada;
+  }
+  return undefined;
+}

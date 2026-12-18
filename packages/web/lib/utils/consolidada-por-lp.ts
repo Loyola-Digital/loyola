@@ -182,7 +182,8 @@ export function consolidadaDaLinhaDeLp(a: {
 }
 
 /** O que o numerador do Total conta, no texto da nota: "Ing. Únicos" (Paga) ou "Leads" (Gratuita). */
-export type UnidadeDoTotal = "ingressos únicos" | "leads";
+/** Story 18.115: "vendas únicas" na etapa de Vendas (Produto Principal). */
+export type UnidadeDoTotal = "ingressos únicos" | "vendas únicas" | "leads";
 
 /** A Consolidada do Total e, quando há número e algo ficou de fora da conta, a nota do tooltip. */
 export interface ConsolidadaDoTotal {

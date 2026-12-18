@@ -78,6 +78,8 @@ export default defineConfig({
       "components/funnels/__tests__/criativos-do-funil-18113.test.tsx",
       // Story 18.114 (AC3, AC6, AC7) — a aba "Criativos" em Dados: o painel num TabsContent real, da rota real até a tela.
       "components/funnels/__tests__/aba-dos-criativos-18114.test.tsx",
+      // Story 18.115 (AC2–AC4, AC6) — LPs e Analytics na etapa de Vendas: rótulos da venda, motivo e o fio da tela.
+      "components/funnels/__tests__/lps-na-etapa-de-vendas-18115.test.tsx",
     ],
     /**
      * Story 18.80 (gate do @qa) — o fuso do runner é FIXADO no do usuário.

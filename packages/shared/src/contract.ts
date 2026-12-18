@@ -861,4 +861,13 @@
 // leads ou de vendas falha sem cache. Convidado → 403. A web separa a API antiga
 // pelo 404 `Not Found` e confere o eco da `janela`. Nenhuma rota existente muda.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 73;
+// v74 (Story 18.115 — LPs na etapa de Vendas; sem migration): na etapa `sales`,
+// `GET …/stages/:stageId/creative-performance` atribui a venda por LP (e por
+// anúncio: `lpPorAnuncio`, `lpBreakdown`, `vendasPorLp`) a partir da planilha do
+// Produto Principal (`main_product`), não da `capture` que a etapa não tem. O
+// TMB não entra. Nenhum campo novo: muda o que a etapa de Vendas recebe. A web
+// passa a mostrar a tabela de LPs ali e conta com essa leitura — com a API
+// atrás, a tabela diria "Conecte a planilha" numa etapa que tem a planilha. A
+// chave do cache da rota sobe para `v11`. As outras etapas não mudam.
+// `packages/mcp` não é afetado.
+export const API_CONTRACT_VERSION = 74;
