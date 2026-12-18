@@ -1853,6 +1853,8 @@ export function LpPerformanceSection({
     // Story 18.112 (AC4): só a Captação Gratuita. O `stageType` é o da seção: a
     // tabela recebe "free" também na Aplicação.
     comFaixasDosLeads: stageType === "free",
+    // Story 18.115: a etapa de Vendas pede a venda do Produto Principal.
+    venda: stageType === "sales" ? "produto_principal" : undefined,
   });
 
   // Story 18.110: os visitantes de cada LP (Plausible) para a Consolidada. Só

@@ -11,6 +11,8 @@ import {
   type VendasPorLpDaEtapa,
 } from "@/lib/utils/vendas-por-lp";
 import { abaInicialDaEtapaDeVendas } from "../abas-da-etapa-de-vendas";
+import { CHAVE_CREATIVE_PERFORMANCE, montarUrlCreativePerformance } from "@/lib/utils/recomputo-creative-performance";
+import { opcoesDaQueryCreativePerformance } from "@/lib/hooks/useStageCreativePerformance";
 
 /**
  * Story 18.115 — a tabela de LPs e a aba Analytics na etapa de Vendas.
@@ -120,6 +122,29 @@ describe("Story 18.115 — `?tab=` da tela de Vendas (AC4)", () => {
   });
 });
 
+describe("Story 18.115 — o pedido do Produto Principal (achado C2 do @po)", () => {
+  const api = async <T,>() => ({}) as T;
+
+  it("a URL leva `venda=produto_principal` só quando pedido; sem ele, é a de sempre", () => {
+    const base = { funnelId: "f", stageId: "s", days: 30, recomputar: false };
+    expect(montarUrlCreativePerformance(base)).toBe("/api/funnels/f/stages/s/creative-performance?days=30");
+    expect(montarUrlCreativePerformance({ ...base, venda: "produto_principal" })).toBe(
+      "/api/funnels/f/stages/s/creative-performance?days=30&venda=produto_principal",
+    );
+    expect(montarUrlCreativePerformance({ ...base, recomputar: true, venda: "produto_principal" })).toBe(
+      "/api/funnels/f/stages/s/creative-performance?days=30&venda=produto_principal&refresh=1",
+    );
+  });
+
+  // Mutação: mesma queryKey → a tabela de Criativos ("Produto de Captação") e a de LPs dividiriam o cache.
+  it("a chave do react-query separa o Produto Principal; a de Criativos fica igual", () => {
+    const criativos = opcoesDaQueryCreativePerformance(api, "f", "s", 30).queryKey;
+    const lps = opcoesDaQueryCreativePerformance(api, "f", "s", 30, "produto_principal").queryKey;
+    expect(criativos).toEqual([CHAVE_CREATIVE_PERFORMANCE, "f", "s", 30]);
+    expect(lps).toEqual([CHAVE_CREATIVE_PERFORMANCE, "f", "s", 30, "produto_principal"]);
+  });
+});
+
 describe("Story 18.115 — fio da tela de Vendas até a tabela", () => {
   const ler = (caminho: string) => readFileSync(new URL(caminho, import.meta.url), "utf8");
   const vendas = ler("../sales-stage-view.tsx");
@@ -134,6 +159,23 @@ describe("Story 18.115 — fio da tela de Vendas até a tabela", () => {
   it("a tela de Vendas tem a aba Analytics (`ga4`) com o Ga4StageTab da etapa", () => {
     expect(vendas).toMatch(/<TabsTrigger value="ga4"/);
     expect(vendas).toMatch(/<TabsContent value="ga4"[\s\S]*?<Ga4StageTab projectId=\{projectId\} funnelId=\{funnelId\} stageId=\{stage\.id\} \/>/);
+  });
+
+  // Mutação S1/Q2: montar a seção sem campanhas próprias → LPs das campanhas da Captação.
+  it("a seção só monta com campanhas da etapa; sem elas, o aviso", () => {
+    expect(vendas).toMatch(/\{campaignIds\.length > 0 \? \(\s*<LpPerformanceSection/);
+    expect(vendas).toMatch(/vincule as campanhas Meta desta etapa/);
+  });
+
+  // Mutação C2: a seção não pedir o Produto Principal → a tabela de LPs leria o ingresso.
+  it("a seção pede o Produto Principal na etapa de Vendas, e só nela", () => {
+    expect(painel).toMatch(/venda: stageType === "sales" \? "produto_principal" : undefined,/);
+  });
+
+  // Mutação C2: a tabela de Criativos ("Produto de Captação") passar a pedir o Produto Principal.
+  it("a tabela de Criativos segue sem pedido de venda", () => {
+    const criativos = ler("../../../lib/hooks/useStageCreativePerformance.ts");
+    expect(criativos).toMatch(/\.\.\.opcoesDaQueryCreativePerformance\(apiClient, funnelId, stageId, days\),/);
   });
 
   // Mutação: `isPaid` só por `ehCaptacaoPaga` → a etapa de Vendas cairia nas colunas da Gratuita.

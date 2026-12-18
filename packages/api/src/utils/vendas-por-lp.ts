@@ -132,22 +132,26 @@ export function atribuirVendasAosAnuncios(
 }
 
 /**
- * Story 18.115 — de qual planilha de venda sai a venda por LP, em ordem de
- * preferência. Na Captação a venda é o ingresso (`capture`). Na etapa de
- * Vendas é o Produto Principal (`main_product`). O TMB fica de fora: outra
- * planilha, outro layout (decisão 2 da story) — com TMB, o total da tabela de
- * LPs fica abaixo do card "Produto Principal", que soma `main_product,tmb`.
+ * Story 18.115 — qual venda a tela pediu. `captacao` (o padrão, o de sempre) =
+ * o ingresso, planilha `capture`. `produto_principal` = a tabela de LPs da
+ * etapa de Vendas, planilha `main_product`. É a TELA que pede, não o tipo da
+ * etapa: a tabela de Criativos da etapa de Vendas ("Produto de Captação") lê a
+ * mesma rota e segue no ingresso. O TMB fica de fora (outra planilha, outro
+ * layout) — com TMB, o total da tabela de LPs fica abaixo do card "Produto
+ * Principal", que soma `main_product,tmb`.
  */
-export function subtiposDaVendaPorLp(stageType: string | null | undefined): readonly string[] {
-  return stageType === "sales" ? ["main_product"] : ["capture"];
+export type VendaPedida = "captacao" | "produto_principal";
+
+export function subtiposDaVendaPorLp(venda: VendaPedida): readonly string[] {
+  return venda === "produto_principal" ? ["main_product"] : ["capture"];
 }
 
 /** A primeira planilha da etapa na ordem de `subtiposDaVendaPorLp`. */
 export function escolherPlanilhaDaVendaPorLp<T extends { subtype: string }>(
   planilhas: readonly T[],
-  stageType: string | null | undefined,
+  venda: VendaPedida,
 ): T | undefined {
-  for (const subtipo of subtiposDaVendaPorLp(stageType)) {
+  for (const subtipo of subtiposDaVendaPorLp(venda)) {
     const achada = planilhas.find((p) => p.subtype === subtipo);
     if (achada) return achada;
   }

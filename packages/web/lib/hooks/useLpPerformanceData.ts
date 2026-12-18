@@ -84,6 +84,8 @@ interface UseLpPerformanceDataOptions {
   midiaFilter?: TipoDeMidia;
   /** Story 18.112: pede as faixas dos leads por LP. Só a etapa `free` (AC4). */
   comFaixasDosLeads?: boolean;
+  /** Story 18.115: a etapa de Vendas pede a venda do Produto Principal. */
+  venda?: "produto_principal";
 }
 
 export function useLpPerformanceData({
@@ -94,6 +96,7 @@ export function useLpPerformanceData({
   publicoFilter = "todos",
   midiaFilter = "todos",
   comFaixasDosLeads = false,
+  venda,
 }: UseLpPerformanceDataOptions): LpPerformanceResult {
   const apiClient = useApiClient();
 
@@ -101,7 +104,7 @@ export function useLpPerformanceData({
   // Story 18.81: MESMA query da tabela de Criativos (queryKey compartilhada) —
   // um request por página, e o Atualizar recomputa as duas de uma vez.
   const creativesQuery = useQuery<StageCreativePerformanceResponse, Error>({
-    ...opcoesDaQueryCreativePerformance(apiClient, funnelId, stageId, days),
+    ...opcoesDaQueryCreativePerformance(apiClient, funnelId, stageId, days, venda),
     enabled: !!funnelId && !!stageId,
   });
 

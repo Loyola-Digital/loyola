@@ -44,9 +44,15 @@ export function montarUrlCreativePerformance(args: {
   stageId: string;
   days: number;
   recomputar: boolean;
+  /**
+   * Story 18.115: `produto_principal` = a venda sai da planilha do Produto
+   * Principal (tabela de LPs da etapa de Vendas). Ausente = ingresso, a URL de sempre.
+   */
+  venda?: "produto_principal";
 }): string {
   const base = `/api/funnels/${args.funnelId}/stages/${args.stageId}/creative-performance?days=${args.days}`;
-  return args.recomputar ? `${base}&refresh=1` : base;
+  const comVenda = args.venda ? `${base}&venda=${args.venda}` : base;
+  return args.recomputar ? `${comVenda}&refresh=1` : comVenda;
 }
 
 export interface PedidosDeRecomputo {

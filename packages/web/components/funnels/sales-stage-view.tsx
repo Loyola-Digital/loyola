@@ -248,16 +248,25 @@ export function SalesStageView({ projectId, funnelId, funnelName, stage }: Sales
             funnelId={funnelId}
             stageId={stage.id}
           />
-          {/* Story 18.115 — as LPs das campanhas Meta da etapa, com a venda do
-              Produto Principal atribuída pelo co=. A Consolidada lê o Plausible
-              pelo filtro de página da aba Analytics desta etapa. */}
-          <LpPerformanceSection
-            projectId={projectId}
-            funnelId={funnelId}
-            stageId={stage.id}
-            days={days}
-            stageType={stage.stageType}
-          />
+          {/* Story 18.115 — as LPs das campanhas Meta DA ETAPA, com a venda do
+              Produto Principal atribuída pelo co=. A Consolidada lê cada LP
+              pelo caminho da própria URL no Plausible do projeto (não usa o
+              filtro de página da aba Analytics). Sem campanhas próprias, a rota
+              cairia nas do funil (as da Captação): a seção não monta. */}
+          {campaignIds.length > 0 ? (
+            <LpPerformanceSection
+              projectId={projectId}
+              funnelId={funnelId}
+              stageId={stage.id}
+              days={days}
+              stageType={stage.stageType}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground border-t border-border/30 pt-4">
+              Desempenho de LPs: vincule as campanhas Meta desta etapa em <strong>Configurar</strong>{" "}
+              para ver as LPs da venda.
+            </p>
+          )}
           {/* Aplicações por dia (captação do comercial) — ao lado do volume de
               vendas. Uma linha por planilha de aplicação do funil (ex.: form com
               ticket / sem ticket); o endpoint lê todas as planilhas

@@ -45,6 +45,7 @@ import {
   escolherPlanilhaDaVendaPorLp,
   estadoDaAtribuicao,
   subtiposDaVendaPorLp,
+  type VendaPedida,
   type VendasPorLpDaEtapa,
 } from "../utils/vendas-por-lp.js";
 import { recortarLinhasPelaJanela } from "../utils/janela-das-linhas.js";
@@ -105,18 +106,24 @@ import {
  * resposta sem o campo, e as colunas de faixa mostrariam o aviso de API atrás
  * por até 2 h depois do deploy.
  *
- * `:v11` (Story 18.115) = na etapa de Vendas, a venda por LP sai da planilha
- * do Produto Principal (`main_product`), não da `capture` que ela não tem. Sem
- * subir, o cache serviria a etapa de Vendas com `sem_planilha` por até 2 h
- * depois do deploy.
- *
  * A troca esfria também a tabela de Criativos (mesma entrada): a primeira
  * abertura depois do deploy paga a Meta ao vivo.
  */
-export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v11";
+export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10";
 
-export function chaveDoCacheCreativePerformance(stageId: string, days: number): string {
-  return `${stageId}:${days}:${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
+/**
+ * Story 18.115: a venda do Produto Principal (`?venda=produto_principal`) tem
+ * entrada própria; a de captação mantém a chave de antes (nenhum cache esfria).
+ * As duas começam por `${stageId}:` — `esquecerCreativePerformanceDaEtapa`
+ * apaga as duas quando uma planilha da etapa muda.
+ */
+export function chaveDoCacheCreativePerformance(
+  stageId: string,
+  days: number,
+  venda: VendaPedida = "captacao",
+): string {
+  const daVenda = venda === "captacao" ? "" : `${venda}:`;
+  return `${stageId}:${days}:${daVenda}${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
 }
 
 const paramsSchema = z.object({
@@ -128,6 +135,8 @@ const querySchema = z.object({
   days: z.coerce.number().int().min(1).max(365).default(30),
   // refresh=1 ignora o cache e recomputa ao vivo (botão Atualizar).
   refresh: z.coerce.boolean().optional().default(false),
+  // Story 18.115: de qual planilha sai a venda (ver `VendaPedida`).
+  venda: z.enum(["captacao", "produto_principal"]).optional().default("captacao"),
 });
 
 // Cache DB-first (Story perf): este endpoint chama a Meta AO VIVO
@@ -344,9 +353,9 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           details: queryResult.error.flatten().fieldErrors,
         });
       }
-      const { days, refresh } = queryResult.data;
+      const { days, refresh, venda } = queryResult.data;
       // Versão da chave: ver `VERSAO_DO_CACHE_CREATIVE_PERFORMANCE`.
-      const cacheKey = chaveDoCacheCreativePerformance(stageId, days);
+      const cacheKey = chaveDoCacheCreativePerformance(stageId, days, venda);
       // Fora do try pra o catch (serve-stale-on-error) enxergar.
       let staleCached: { payload: unknown; computedAt: Date } | null = null;
 
@@ -466,10 +475,10 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         const planilhasDeLeads = await buscarPlanilhasDeLeads(fastify.db, stageId);
         const leadsSheet = planilhasDeLeads.length > 0;
 
-        // Story 18.115: a planilha de venda depende da etapa — `capture` na
-        // Captação, Produto Principal (`main_product`, senão `sales`) na etapa
-        // de Vendas. A atribuição abaixo é a mesma para as duas.
-        const subtiposDaVenda = subtiposDaVendaPorLp(stage.stageType);
+        // Story 18.115: a planilha de venda é a que a tela pediu — `capture`
+        // (padrão) ou o Produto Principal (`main_product`, tabela de LPs da
+        // etapa de Vendas). A atribuição abaixo é a mesma para as duas.
+        const subtiposDaVenda = subtiposDaVendaPorLp(venda);
         const salesSheet = escolherPlanilhaDaVendaPorLp(
           await fastify.db
             .select()
@@ -480,7 +489,7 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
                 inArray(stageSalesSpreadsheets.subtype, [...subtiposDaVenda]),
               ),
             ),
-          stage.stageType,
+          venda,
         );
 
         // 5. Indices de adId → leads/revenue/utmTerm. Vazios quando nao ha
