@@ -861,4 +861,14 @@
 // leads ou de vendas falha sem cache. Convidado → 403. A web separa a API antiga
 // pelo 404 `Not Found` e confere o eco da `janela`. Nenhuma rota existente muda.
 // `packages/mcp` não é afetado.
-export const API_CONTRACT_VERSION = 73;
+// v74 (Story 18.115 — LPs na etapa de Vendas; sem migration): `GET
+// …/stages/:stageId/creative-performance` aceita `?venda=produto_principal`, que
+// atribui a venda por LP (e por anúncio: `lpPorAnuncio`, `lpBreakdown`,
+// `vendasPorLp`) a partir da planilha do Produto Principal (`main_product`) em
+// vez da `capture`. O TMB não entra. Sem o parâmetro (`captacao`, o padrão), a
+// resposta e a chave do cache são as de antes — a tabela de Criativos não muda.
+// A web passa o parâmetro na tabela de LPs da etapa de Vendas: a API antiga o
+// ignora e responderia com a `capture` (ingresso) rotulada como venda, ou
+// "Conecte a planilha". Nenhum campo novo na resposta. `packages/mcp` não é
+// afetado.
+export const API_CONTRACT_VERSION = 74;

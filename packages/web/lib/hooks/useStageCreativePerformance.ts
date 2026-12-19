@@ -156,16 +156,25 @@ export function opcoesDaQueryCreativePerformance(
   funnelId: string,
   stageId: string,
   days: number,
+  /**
+   * Story 18.115: a tabela de LPs da etapa de Vendas pede o Produto Principal.
+   * Com ele, a chave do react-query é outra (não divide o cache com a tabela de
+   * Criativos) e o pedido não consome o Atualizar dela. Ausente = como sempre.
+   */
+  venda?: "produto_principal",
 ) {
   return {
-    queryKey: [CHAVE_CREATIVE_PERFORMANCE, funnelId, stageId, days] as const,
+    queryKey: venda
+      ? ([CHAVE_CREATIVE_PERFORMANCE, funnelId, stageId, days, venda] as const)
+      : ([CHAVE_CREATIVE_PERFORMANCE, funnelId, stageId, days] as const),
     queryFn: () =>
       apiClient<StageCreativePerformanceResponse>(
         montarUrlCreativePerformance({
           funnelId,
           stageId,
           days,
-          recomputar: pedidosDeRecomputo.consumir(chaveDeRecomputo(stageId, days)),
+          recomputar: venda ? false : pedidosDeRecomputo.consumir(chaveDeRecomputo(stageId, days)),
+          venda,
         }),
       ),
     staleTime: 5 * 60 * 1000,

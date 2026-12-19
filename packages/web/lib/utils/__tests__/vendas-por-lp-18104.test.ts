@@ -124,7 +124,8 @@ describe("Story 18.104 — o fio", () => {
 
   it("a tabela aplica o motivo nas linhas, no Total e no cabeçalho, só na Paga", () => {
     const fonte = ler("lib/components/funnels/lp-performance-table.tsx");
-    expect(fonte).toMatch(/const motivoSemVendas = isPaid \? motivoSemVendasPorLp\(vendasPorLp\) : null;/);
+    // Story 18.115: o modo (`produtoDaVenda`) entra como 2º argumento — só troca a mensagem do `sem_planilha`.
+    expect(fonte).toMatch(/const motivoSemVendas = isPaid \? motivoSemVendasPorLp\(vendasPorLp(, produtoDaVenda)?\) : null;/);
     expect(fonte.match(/\}, motivoSemVendas\)/g)).toHaveLength(2); // linhas e Total
     expect(fonte).toMatch(/title=\{tooltipDaColuna\(col\.key, col\.tooltip, motivoSemVendas\)\}/);
     expect(fonte).toMatch(/title=\{notaDoTotalDeVendas \?\? undefined\}/);

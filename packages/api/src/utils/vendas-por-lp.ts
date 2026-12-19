@@ -130,3 +130,30 @@ export function atribuirVendasAosAnuncios(
   const fora = (chaves: Set<string>) => [...chaves].filter((c) => !chavesAtribuidas.has(c)).length;
   return { porAnuncio, semValor: fora(chavesSemValor), semAnuncio: fora(chavesSemAnuncio) };
 }
+
+/**
+ * Story 18.115 — qual venda a tela pediu. `captacao` (o padrão, o de sempre) =
+ * o ingresso, planilha `capture`. `produto_principal` = a tabela de LPs da
+ * etapa de Vendas, planilha `main_product`. É a TELA que pede, não o tipo da
+ * etapa: a tabela de Criativos da etapa de Vendas ("Produto de Captação") lê a
+ * mesma rota e segue no ingresso. O TMB fica de fora (outra planilha, outro
+ * layout) — com TMB, o total da tabela de LPs fica abaixo do card "Produto
+ * Principal", que soma `main_product,tmb`.
+ */
+export type VendaPedida = "captacao" | "produto_principal";
+
+export function subtiposDaVendaPorLp(venda: VendaPedida): readonly string[] {
+  return venda === "produto_principal" ? ["main_product"] : ["capture"];
+}
+
+/** A primeira planilha da etapa na ordem de `subtiposDaVendaPorLp`. */
+export function escolherPlanilhaDaVendaPorLp<T extends { subtype: string }>(
+  planilhas: readonly T[],
+  venda: VendaPedida,
+): T | undefined {
+  for (const subtipo of subtiposDaVendaPorLp(venda)) {
+    const achada = planilhas.find((p) => p.subtype === subtipo);
+    if (achada) return achada;
+  }
+  return undefined;
+}

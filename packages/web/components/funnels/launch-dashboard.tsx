@@ -1853,6 +1853,8 @@ export function LpPerformanceSection({
     // Story 18.112 (AC4): só a Captação Gratuita. O `stageType` é o da seção: a
     // tabela recebe "free" também na Aplicação.
     comFaixasDosLeads: stageType === "free",
+    // Story 18.115: a etapa de Vendas pede a venda do Produto Principal.
+    venda: stageType === "sales" ? "produto_principal" : undefined,
   });
 
   // Story 18.110: os visitantes de cada LP (Plausible) para a Consolidada. Só
@@ -1903,7 +1905,10 @@ export function LpPerformanceSection({
     [correcoes, salvarCorrecao],
   );
 
-  const isPaid = ehCaptacaoPaga(stageType);
+  // Story 18.115: a etapa de Vendas usa as colunas de venda da Paga, contando o
+  // Produto Principal (a API lê `main_product` nela). Sem faixas e sem Leads.
+  const ehEtapaDeVendas = stageType === "sales";
+  const isPaid = ehCaptacaoPaga(stageType) || ehEtapaDeVendas;
 
   return (
     <div className="space-y-4 pt-2 border-t border-border/30">
@@ -1937,6 +1942,7 @@ export function LpPerformanceSection({
         <LpPerformanceTable
           rows={lps}
           stageType={isPaid ? "paid" : "free"}
+          produtoDaVenda={ehEtapaDeVendas ? "produto_principal" : "ingresso"}
           vendasPorLp={vendasPorLp}
           // Story 18.107: Faixa A+B / C / D por LP (só a Paga mostra).
           // Story 18.111 (AC5): a etapa de evento não tem as colunas. A regra usa o

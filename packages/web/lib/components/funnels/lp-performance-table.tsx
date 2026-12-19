@@ -66,8 +66,11 @@ import {
   type SemLinkDaLinha,
 } from "@/lib/utils/lps-do-lancamento";
 import {
+  ROTULOS_DO_PRODUTO_PRINCIPAL,
+  TOOLTIPS_DO_PRODUTO_PRINCIPAL,
   comVendas,
   motivoSemVendasPorLp,
+  type ProdutoDaVenda,
   notaDoTotal,
   tooltipDaColuna,
   type VendasPorLpDaEtapa,
@@ -169,6 +172,11 @@ interface LpPerformanceTableProps {
   visitasDasLps?: EstadoDasVisitasPorPagina;
   /** Story 18.110 (C4 do @po): Hot/Cold e Vídeo/Estático da seção — as visitas não se separam por eles. */
   filtrosDaConsolidada?: FiltrosDaConsolidada;
+  /**
+   * Story 18.115: o que as colunas de venda da Paga contam. `produto_principal`
+   * = etapa de Vendas (rótulos "Vendas"/"CPA"). Ausente = ingresso, como antes.
+   */
+  produtoDaVenda?: ProdutoDaVenda;
 }
 
 /** Story 18.110: a tela que não passa as visitas segue com o "pendente" da 18.91. */
@@ -320,6 +328,15 @@ const paidColumns = (
   { key: "lpViews", label: "LP View", tooltip: t.lpView, kind: "int" },
   { key: "connectRate", label: "Connect Rate (%)", tooltip: t.connectRate, kind: "percent" },
 ];
+
+/** Story 18.115 (AC3): "Ing."/"CPL Pago Único" viram "Vendas"/"CPA Único" na etapa de Vendas. */
+export function rotularColunasDaVenda(colunas: LpColumn[], produto: ProdutoDaVenda): LpColumn[] {
+  if (produto !== "produto_principal") return colunas;
+  return colunas.map((c) => {
+    const rotulo = ROTULOS_DO_PRODUTO_PRINCIPAL[c.key];
+    return rotulo ? { ...c, label: rotulo } : c;
+  });
+}
 
 // Captação Gratuita. Story 18.112: as faixas logo depois de "Leads".
 const freeColumns = (
@@ -825,17 +842,23 @@ export function LpPerformanceTable({
   faixasDosLeads,
   visitasDasLps = VISITAS_PENDENTES,
   filtrosDaConsolidada,
+  produtoDaVenda = "ingresso",
 }: LpPerformanceTableProps) {
   const isPaid = stageType === "paid";
+  const ehProdutoPrincipal = isPaid && produtoDaVenda === "produto_principal";
   // Story 18.104 (AC3): sem atribuição, venda é "—" (a Gratuita não tem coluna de venda).
-  const motivoSemVendas = isPaid ? motivoSemVendasPorLp(vendasPorLp) : null;
+  const motivoSemVendas = isPaid ? motivoSemVendasPorLp(vendasPorLp, produtoDaVenda) : null;
   const notaDoTotalDeVendas = isPaid ? notaDoTotal(vendasPorLp) : null;
   // Story 18.83: modo URL = a API mandou a URL do anúncio (linhas com `lpKey`).
   // Sem ela, a tabela é a de antes — rótulos da campanha, com o lápis.
   const modoUrl = rows.some((r) => r.lpKey !== undefined);
-  const tooltips: Tooltips = modoUrl
+  const tooltipsDoModo: Tooltips = modoUrl
     ? { ...COLUMN_TOOLTIPS, ...COLUMN_TOOLTIPS_POR_URL }
     : COLUMN_TOOLTIPS;
+  // Story 18.115 (AC3): na etapa de Vendas, os textos de venda falam do Produto Principal.
+  const tooltips: Tooltips = ehProdutoPrincipal
+    ? { ...tooltipsDoModo, ...TOOLTIPS_DO_PRODUTO_PRINCIPAL }
+    : tooltipsDoModo;
   // Story 18.107: as faixas da Paga, só onde a tela passou o campo (AC3).
   const mostrarFaixas = isPaid && faixasPorLp !== undefined;
   const motivoFaixas = mostrarFaixas ? motivoDasFaixasPorLp(faixasPorLp, vendasPorLp) : null;
@@ -852,7 +875,7 @@ export function LpPerformanceTable({
       ) as Record<ColunaDeFaixa, string>)
     : null;
   const columns = isPaid
-    ? paidColumns(tooltips, taxaAntiga, cabecalhosDeFaixa)
+    ? rotularColunasDaVenda(paidColumns(tooltips, taxaAntiga, cabecalhosDeFaixa), produtoDaVenda)
     : freeColumns(tooltips, taxaAntiga, cabecalhosDaGratuita);
 
   // Várias LPs podem ficar abertas ao mesmo tempo: comparar página A com página
@@ -1063,12 +1086,12 @@ export function LpPerformanceTable({
           lpKey: r.lpKey,
           resultado: isPaid ? (motivoSemVendas ? null : (r.ingressosUnicos ?? 0)) : (r.leads ?? 0),
         })),
-        unidade: isPaid ? "ingressos únicos" : "leads",
+        unidade: isPaid ? (ehProdutoPrincipal ? "vendas únicas" : "ingressos únicos") : "leads",
         motivoSemResultado: motivoSemVendas,
         estado: visitasDasLps,
         filtros: filtrosDaConsolidada,
       }),
-    [rows, isPaid, motivoSemVendas, visitasDasLps, filtrosDaConsolidada],
+    [rows, isPaid, ehProdutoPrincipal, motivoSemVendas, visitasDasLps, filtrosDaConsolidada],
   );
 
   if (isLoading) {
