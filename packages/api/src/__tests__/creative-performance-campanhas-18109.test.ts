@@ -158,6 +158,14 @@ describe("Story 18.109 — resposta com URL ainda por curar (AC2)", () => {
     expect(lps(await abrir())).toEqual(["lp.com/vendas-a"]);
   });
 
+  // Mutação (TEST-002 do gate): tirar `cache_desatualizado` das causas a curar.
+  it("anúncio com cache velho também conta como URL por curar", async () => {
+    banco.meta_ad_creatives_cache = [{ projectId: P, adId: "101", creative: { linkUrl: null, linkUrlResolver: 0 } }];
+    await abrir();
+    passar(61_000);
+    expect((await abrir())._cache.hit).toBe(false);
+  });
+
   // Mutação: apagar a linha em vez de encurtar o prazo → a tabela viria vazia.
   it("passou o minuto e a Meta falhou: a resposta guardada segue de reserva", async () => {
     semUrl();
