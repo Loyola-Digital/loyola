@@ -1,0 +1,89 @@
+schema: 1
+story: '18.109'
+story_title: 'LPs e Criativos presos nas campanhas antigas (cache de 2 h)'
+gate: CONCERNS
+status_reason: >-
+  A causa do chamado está corrigida: a chave leva as campanhas aplicadas, nas duas vendas, e a web pergunta de novo ao
+  salvar (AC1, AC3, AC4). O AC2 não se cumpre em produção: quando a Meta falha na busca de criativos, a função real não
+  lança, a cura conta como gravada e a resposta boa é apagada. E, com campanhas de anúncios novos, o cooldown da cura
+  deixa "Sem link resolvido" guardado por até 2 h. Corrigir REL-001 antes do merge; decidir REQ-001 com o @po.
+reviewer: 'Quinn'
+updated: '2026-12-23T15:08:46Z'
+pr: null
+branch: 'feat/18.109-cache-ao-trocar-campanhas (base origin/main 4ab77e38)'
+commits: ['aacea44f']
+coderabbit_status: 'SKIPPED (CLI não disponível nesta máquina macOS)'
+
+top_issues:
+  - id: 'REL-001'
+    severity: medium
+    finding: >-
+      AC2 ("se a cura falhar, nada é esquecido") não vale com a função real. fetchAdCreatives (meta-ads.ts:1686-1695)
+      engole o erro do lote e devolve cada anúncio com linkUrl null; upsertAdCreatives grava e resolvidos > 0, então
+      lp-cache-selfheal.ts:360 avisa e a rota apaga a resposta da etapa. Reproduzido com a rota e a fetchAdCreatives reais
+      e o fetch rejeitando: 1 delete, e a abertura seguinte, com a Meta ainda fora, vem vazia (_cache.error). No main ela
+      viria do cache de 2 h.
+    suggested_action: >-
+      Avisar só quando a cura trouxe alguma URL (ou distinguir lote que falhou de ausência medida) e testar com o erro no
+      fetch, não na fetchAdCreatives simulada.
+  - id: 'REQ-001'
+    severity: medium
+    finding: >-
+      O cooldown da cura é de 10 min por projeto (lp-cache-selfheal.ts:69). O CampaignSelector salva a cada clique, e
+      cada salvamento agora relê a rota: a campanha do 1º clique gasta a cura e os anúncios das seguintes, se estiverem
+      fora do cache de criativos, ficam em "Sem link resolvido", guardado por 2 h. Vale também para mais de 100 anúncios
+      (TETO_POR_CURA). Reproduzido na API: cura, inclusão da campanha B, B sem LP, e a reabertura é hit com B sem LP. O
+      limite já existia; na etapa de Vendas não há Atualizar.
+    suggested_action: 'Não guardar por 2 h (ou guardar com prazo curto) a resposta que ainda tem anúncio a curar. Decisão do @po: aqui ou em story própria.'
+  - id: 'TEST-001'
+    severity: medium
+    finding: >-
+      O teste "a cura falhou" (creative-performance-campanhas-18109.test.ts:158) faz fetchAdCreatives lançar, o que a
+      função real não faz numa falha de lote; por isso REL-001 passou. O delete simulado apaga a tabela toda: trocar
+      stageId por funnelId na chamada (stage-creative-performance.ts:1359) deixa os 78 testes verdes.
+    suggested_action: 'Falhar no fetch; conferir a condição do delete.'
+  - id: 'REL-002'
+    severity: low
+    finding: >-
+      Corrida entre pedidos: um pedido de outro days ou venda que leu os links antes da cura e grava depois do delete
+      repõe "Sem link resolvido" por 2 h. Reproduzido com 30 e 90 dias. Dentro do mesmo pedido a ordem é segura: o insert
+      é disparado antes de a cura voltar da rede.
+    suggested_action: 'A mesma correção de REQ-001 cobre.'
+  - id: 'REL-003'
+    severity: low
+    finding: 'Mesmo com a cura bem-sucedida, o delete tira o fallback vencido: se a Meta falhar na abertura seguinte, a tabela vem vazia. Reproduzido.'
+    suggested_action: 'Vencer a linha (computed_at antigo) em vez de apagar.'
+  - id: 'MNT-001'
+    severity: low
+    finding: >-
+      packages/api/scripts/confere-leads-dos-criativos.ts:59 procura a chave exata sem a impressão. Depois do deploy ele
+      confere a linha órfã antiga, ou nenhuma, e sai com código 0.
+    suggested_action: 'Montar a chave com as campanhas aplicadas.'
+  - id: 'PERF-001'
+    severity: low
+    finding: 'Cada clique no seletor, com a tabela na tela, pede um conjunto novo à Meta (nível anúncio e campanha). Incluir 4 campanhas são 4 recálculos.'
+    suggested_action: 'Aceitar e acompanhar, ou salvar ao fechar o seletor.'
+waiver: { active: false }
+
+checks:
+  code_review: 'CONCERNS. Chave e invalidação corretas; aviso da cura dispara também na falha (REL-001).'
+  acceptance_criteria: 'AC1, AC3, AC4 atendidos. AC2 parcial (REL-001). AC5: (a), (b), (d), (e) provados; (c) só com falha simulada (TEST-001).'
+  cache_consumers: 'Rota, stage-sales-spreadsheets (prefixo) e google-sheets (escopo inteiro) seguem corretos. O script de conferência quebrou (MNT-001).'
+  other_cure_caller: 'traffic-analytics.ts:999 não passa o aviso: comportamento inalterado.'
+  security: 'PASS. Nenhum dado novo exposto.'
+  api_contract: 'PASS. Nenhum campo novo; contrato não sobe.'
+
+technical_gates:
+  typecheck: 'tsc --noEmit: exit 0 na API e no web'
+  lint: 'eslint dos arquivos do commit: exit 0'
+  api_tests: '213/213 em 11 arquivos relacionados; os 5 arquivos citados como pré-existentes dão as mesmas 10 falhas (não comparados com o main)'
+  web_tests: '312/312 em 17 arquivos relacionados'
+  build: 'Não rodado.'
+
+verified_by_qa:
+  mutantes: '13 mutações, revertidas: 12 mortas; 1 sobrevive (esquecer com funnelId, TEST-001).'
+  sondas: '4 cenários na rota real com banco falso (arquivo temporário removido): REL-001, REL-003, REQ-001, REL-002.'
+  not_verified:
+    - 'Visual e produção (T5: fzm4 e DG-PG06).'
+    - 'A sequência de cliques de REQ-001 no navegador: deduzida do código; só a parte da API foi reproduzida.'
+    - 'Suítes completas e next build.'

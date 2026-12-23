@@ -5,7 +5,7 @@
  */
 import Fastify from "fastify";
 import fp from "fastify-plugin";
-import { getTableName, type Table } from "drizzle-orm";
+import type { Table } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bancoFalso, type BancoFalso, type LinhaDoBanco } from "./fixtures/rota-criativos-do-funil-18113.js";
 
@@ -33,7 +33,6 @@ const camp = (id: string, name = `camp_${id}`) => ({ id, name });
 const URL_DA = { "101": "https://lp.com/vendas-a/", "102": "https://lp.com/vendas-b/" } as Record<string, string>;
 
 let banco: BancoFalso;
-const apagadas = vi.fn();
 
 async function montar() {
   const base = bancoFalso({ banco, papel: () => "admin" }) as unknown as {
@@ -44,12 +43,6 @@ async function montar() {
     ...base,
     insert: (t: Table) => ({
       values: (v: LinhaDoBanco) => ({ ...base.insert(t).values(v), onConflictDoNothing: async () => undefined }),
-    }),
-    delete: (t: Table) => ({
-      where: async () => {
-        apagadas(getTableName(t));
-        banco[getTableName(t)] = [];
-      },
     }),
   };
   const app = Fastify();
@@ -74,7 +67,6 @@ const daEtapa = (...cs: { id: string; name: string }[]) => void (banco.funnel_st
 
 beforeEach(async () => {
   limparCooldownDeCura();
-  apagadas.mockReset();
   criativosNaMeta.mockReset().mockReturnValue([]);
   // Um anúncio por campanha: a "1" leva à LP A e a "2" à LP B.
   naMeta.mockReset().mockImplementation((ids: string[]) =>
@@ -146,21 +138,48 @@ describe("Story 18.109 — a rota", () => {
   });
 });
 
-describe("Story 18.109 — depois da auto-cura (AC2)", () => {
-  // Mutação: não passar o `aoGravar` à cura.
-  it("a cura gravou: a resposta com 'Sem link resolvido' é esquecida", async () => {
-    banco.meta_ad_creatives_cache = [];
+describe("Story 18.109 — resposta com URL ainda por curar (AC2)", () => {
+  const passar = (ms: number) => {
+    for (const l of banco.public_metrics_cache) l.computedAt = new Date((l.computedAt as Date).getTime() - ms);
+  };
+  const semUrl = () => void (banco.meta_ad_creatives_cache = []);
+  const comUrl = () =>
+    void (banco.meta_ad_creatives_cache = Object.entries(URL_DA).map(([adId, linkUrl]) => ({
+      projectId: P, adId, creative: { linkUrl, linkUrlResolver: 99 },
+    })));
+
+  // Mutação: prazo de 2 h para toda resposta → a LP seguiria em "Sem link resolvido".
+  it("depois de 1 min recalcula e a LP aparece; antes disso, vem do cache", async () => {
+    semUrl();
     expect(lps(await abrir())).toEqual([null]);
-    await vi.waitFor(() => expect(apagadas).toHaveBeenCalledWith("public_metrics_cache"));
+    comUrl(); // a cura gravou
+    expect((await abrir())._cache.hit).toBe(true);
+    passar(61_000);
+    expect(lps(await abrir())).toEqual(["lp.com/vendas-a"]);
   });
 
-  // Mutação: esquecer sempre → cada falha da Meta esfriaria o cache.
-  it("a cura falhou: nada é esquecido", async () => {
-    banco.meta_ad_creatives_cache = [];
-    criativosNaMeta.mockImplementation(() => { throw new Error("rate limit"); });
+  // Mutação: apagar a linha em vez de encurtar o prazo → a tabela viria vazia.
+  it("passou o minuto e a Meta falhou: a resposta guardada segue de reserva", async () => {
+    semUrl();
     await abrir();
-    await vi.waitFor(() => expect(criativosNaMeta).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 30));
-    expect(apagadas).not.toHaveBeenCalled();
+    passar(61_000);
+    naMeta.mockImplementation(() => { throw new Error("rate limit"); });
+    const r = await abrir();
+    expect(r._cache.stale).toBe(true);
+    expect(r.lpPorAnuncio?.anuncios).toHaveLength(1);
+  });
+
+  // Mutação: prazo curto para toda resposta → cada abertura pagaria a Meta.
+  it.each([
+    ["com todas as URLs", comUrl],
+    ["com anúncio que a Meta diz não ter URL (nada a curar)", () =>
+      void (banco.meta_ad_creatives_cache = [{ projectId: P, adId: "101", creative: { linkUrl: null, linkUrlResolver: 99 } }])],
+  ])("resposta %s vale as 2 h", async (_nome, preparar) => {
+    preparar();
+    await abrir();
+    passar(119 * 60_000);
+    expect((await abrir())._cache.hit).toBe(true);
+    passar(2 * 60_000);
+    expect((await abrir())._cache.hit).toBe(false);
   });
 });

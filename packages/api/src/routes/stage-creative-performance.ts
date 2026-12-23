@@ -41,8 +41,8 @@ import { avaliarCura, curarCacheDeLpEmSegundoPlano } from "../services/lp-cache-
 import { montarLpPorAnuncio } from "../utils/lp-por-anuncio.js";
 import {
   CREATIVE_PERF_SCOPE,
-  esquecerCreativePerformanceDaEtapa,
   impressaoDasCampanhas,
+  temUrlACurar,
 } from "../utils/cache-da-creative-performance.js";
 import {
   atribuirVendasAosAnuncios,
@@ -160,6 +160,10 @@ const querySchema = z.object({
 // re-bater na Meta (o botão Atualizar força fresco na hora). Evita o "loading
 // infinito" que vinha de recomputar ao vivo a cada abertura.
 const CREATIVE_PERF_TTL_MS = 2 * 60 * 60 * 1000; // 2h
+// Story 18.109: prazo da resposta com URL ainda por curar. Curto para a LP
+// aparecer logo depois da cura; a linha fica guardada, então segue de reserva
+// se a Meta falhar. Termina sozinho: a cura carimba o que a Meta não tem.
+const CREATIVE_PERF_TTL_COM_CURA_MS = 60 * 1000;
 // Orçamento de tempo pras chamadas à Meta: sob rate limit elas retentam com
 // backoff (até minutos) e o request ficava preso. Estourou → serve o cache
 // vencido (se houver) e não trava o usuário.
@@ -427,7 +431,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
             .limit(1);
           if (cached) {
             staleCached = { payload: cached.payload, computedAt: cached.computedAt };
-            if (!refresh && Date.now() - new Date(cached.computedAt).getTime() < CREATIVE_PERF_TTL_MS) {
+            const prazo = temUrlACurar(cached.payload) ? CREATIVE_PERF_TTL_COM_CURA_MS : CREATIVE_PERF_TTL_MS;
+            if (!refresh && Date.now() - new Date(cached.computedAt).getTime() < prazo) {
               return reply.code(200).send({
                 ...(cached.payload as Record<string, unknown>),
                 _cache: { hit: true, computedAt: cached.computedAt },
@@ -1353,12 +1358,6 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
                 agoraMs,
               },
               (erro) => fastify.log.warn({ erro, projectId: funnel.projectId }, "[18.83] cura do cache de LP falhou"),
-              // Story 18.109: a resposta desta leitura foi guardada com "Sem link
-              // resolvido"; com as URLs gravadas, a próxima abertura recalcula.
-              () =>
-                esquecerCreativePerformanceDaEtapa(fastify.db, funnel.projectId, stageId, (err) =>
-                  fastify.log.warn({ err }, "[18.109] falha ao esquecer a creative-performance depois da cura"),
-                ),
             );
           }
         }

@@ -24,6 +24,17 @@ export function impressaoDasCampanhas(ids: readonly string[]): string {
   return createHash("sha1").update([...new Set(ids)].sort().join(",")).digest("hex").slice(0, 10);
 }
 
+/**
+ * Story 18.109 — a resposta ainda tem anúncio cuja URL a auto-cura vai buscar
+ * (as duas causas curáveis de `listasDaCura`)? Ela nasce provisória: guardada
+ * por 2 h, deixaria a LP em "Sem link resolvido" com a URL já no banco.
+ */
+export function temUrlACurar(payload: unknown): boolean {
+  const anuncios = (payload as { lpPorAnuncio?: { anuncios?: { causa?: string | null }[] } } | null)
+    ?.lpPorAnuncio?.anuncios;
+  return (anuncios ?? []).some((a) => a.causa === "fora_do_cache" || a.causa === "cache_desatualizado");
+}
+
 /** O começo de toda chave da etapa (`chaveDoCacheCreativePerformance`). */
 export function prefixoDoCacheDaEtapa(stageId: string): string {
   return `${stageId}:`;
