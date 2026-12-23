@@ -349,6 +349,15 @@ export async function curarCacheDeLp(p: ParamsDaCura): Promise<ResultadoDaCura> 
 export function curarCacheDeLpEmSegundoPlano(
   p: ParamsDaCura,
   aoFalhar: (erro: unknown) => void,
+  /**
+   * Story 18.109: chamado só quando a cura gravou algo — quem guardou uma
+   * resposta com "Sem link resolvido" precisa esquecê-la.
+   */
+  aoGravar?: (resultado: ResultadoDaCura) => void | Promise<void>,
 ): void {
-  void curarCacheDeLp(p).catch(aoFalhar);
+  void curarCacheDeLp(p)
+    .then(async (r) => {
+      if (r.resolvidos + r.carimbados > 0) await aoGravar?.(r);
+    })
+    .catch(aoFalhar);
 }

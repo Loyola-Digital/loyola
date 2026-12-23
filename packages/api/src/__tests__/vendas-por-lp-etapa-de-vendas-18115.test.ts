@@ -76,7 +76,7 @@ describe("Story 18.115 — fio da rota creative-performance", () => {
   it("a planilha e a chave do cache saem do pedido, não de `capture` fixo nem do tipo da etapa", () => {
     expect(rota).toMatch(/subtiposDaVendaPorLp\(venda\)/);
     expect(rota).toMatch(/escolherPlanilhaDaVendaPorLp\([\s\S]{0,400}?venda,\s*\)/);
-    expect(rota).toMatch(/chaveDoCacheCreativePerformance\(stageId, days, venda\)/);
+    expect(rota).toMatch(/chaveDoCacheCreativePerformance\(stageId, days, venda, campaignIdsForFetch\)/);
     expect(rota).not.toMatch(/eq\(stageSalesSpreadsheets\.subtype,\s*"capture"\)/);
     expect(rota).not.toMatch(/subtiposDaVendaPorLp\(stage\.stageType\)/);
   });

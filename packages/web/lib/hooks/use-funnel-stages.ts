@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FunnelStage } from "@loyola-x/shared";
 import { mesclarCorrecao } from "@/lib/utils/lps-do-lancamento";
+import { CHAVE_CREATIVE_PERFORMANCE } from "@/lib/utils/recomputo-creative-performance";
 
 const STAGE_STALE_TIME = 2 * 60 * 1000; // 2 min
 
@@ -93,9 +94,15 @@ export function useUpdateStage(projectId: string, funnelId: string, stageId: str
         `/api/projects/${projectId}/funnels/${funnelId}/stages/${stageId}`,
         { method: "PUT", body: JSON.stringify(data) }
       ),
-    onSuccess: () => {
+    onSuccess: (_etapa, enviado) => {
       queryClient.invalidateQueries({ queryKey: ["funnel-stages", projectId, funnelId] });
       queryClient.invalidateQueries({ queryKey: ["funnel-stage", projectId, funnelId, stageId] });
+      // Story 18.109: campanhas novas mudam as tabelas de LPs e de Criativos (as
+      // duas vendas: a chave é prefixo). Só com `campaigns` no pedido — nota do
+      // dia, link de LP e X1 passam por aqui e não devem reler a Meta.
+      if (enviado.campaigns !== undefined) {
+        queryClient.invalidateQueries({ queryKey: [CHAVE_CREATIVE_PERFORMANCE, funnelId, stageId] });
+      }
       // Story 18.108 (gate REL-001): a página da etapa (ga4PageFilter) é o filtro
       // das visitas da Consolidada; sem isto, salvar a página na aba Analytics
       // deixava a Dados diários "sem filtro" por até 10 min (staleTime do hook).

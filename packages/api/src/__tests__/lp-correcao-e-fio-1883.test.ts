@@ -85,7 +85,8 @@ describe("creative-performance — o fio da tabela de LPs (AC1/AC8/AC10)", () =>
     expect(Number(VERSAO_DO_CACHE_CREATIVE_PERFORMANCE.slice(1))).toBeGreaterThanOrEqual(3);
     expect(chaveDoCacheCreativePerformance("s1", 30)).toBe(`s1:30:${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`);
     // Story 18.115: o pedido de venda (`venda`) entra como 3º argumento; sem ele, a chave é a de sempre.
-    expect(rota).toMatch(/const cacheKey = chaveDoCacheCreativePerformance\(stageId, days(, venda)?\);/);
+    // Story 18.109: as campanhas aplicadas entram como 4º argumento.
+    expect(rota).toMatch(/const cacheKey = chaveDoCacheCreativePerformance\(stageId, days(, venda)?(, campaignIdsForFetch)?\);/);
   });
 
   it("o link do anúncio sai da leitura do cache recortada por projeto", () => {

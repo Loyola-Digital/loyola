@@ -5,14 +5,24 @@
  * (`clearSheetDataCache`), não esta resposta: a tabela de LPs seguia com o
  * número antigo (o zero) por até 2 h.
  *
- * A chave é `${stageId}:${days}:${versão}` (uma por `days`), então a etapa
- * inteira sai pelo prefixo `${stageId}:`.
+ * A chave começa por `${stageId}:` (uma por `days`, venda e conjunto de
+ * campanhas), então a etapa inteira sai por esse prefixo.
  */
+import { createHash } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
 import { publicMetricsCache } from "../db/schema.js";
 import type { Database } from "../db/client.js";
 
 export const CREATIVE_PERF_SCOPE = "creative-performance";
+
+/**
+ * Story 18.109 — a impressão digital das campanhas aplicadas, para a chave.
+ * Sem ela, trocar as campanhas da etapa seguia servindo por até 2 h a resposta
+ * calculada com as antigas. Só os ids contam: ordem, repetição e nome não mudam.
+ */
+export function impressaoDasCampanhas(ids: readonly string[]): string {
+  return createHash("sha1").update([...new Set(ids)].sort().join(",")).digest("hex").slice(0, 10);
+}
 
 /** O começo de toda chave da etapa (`chaveDoCacheCreativePerformance`). */
 export function prefixoDoCacheDaEtapa(stageId: string): string {

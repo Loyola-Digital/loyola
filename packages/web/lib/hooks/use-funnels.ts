@@ -3,6 +3,7 @@
 import { useApiClient } from "@/lib/hooks/use-api-client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Funnel, FunnelType, FunnelCampaign, OrphanCampaignsResponse } from "@loyola-x/shared";
+import { CHAVE_CREATIVE_PERFORMANCE } from "@/lib/utils/recomputo-creative-performance";
 
 // ============================================================
 // TYPES
@@ -165,9 +166,13 @@ export function useUpdateFunnel(projectId: string, funnelId: string) {
         method: "PUT",
         body: JSON.stringify(data),
       }),
-    onSuccess: () => {
+    onSuccess: (_funil, enviado) => {
       queryClient.invalidateQueries({ queryKey: ["funnels", projectId] });
       queryClient.invalidateQueries({ queryKey: ["funnel", projectId, funnelId] });
+      // Story 18.109: etapa sem campanhas próprias usa as do funil.
+      if (enviado.campaigns !== undefined) {
+        queryClient.invalidateQueries({ queryKey: [CHAVE_CREATIVE_PERFORMANCE, funnelId] });
+      }
       // Banner de campanhas órfãs (Epic 25) — invalidar quando matchCode,
       // nome do funil ou campaigns mudam
       queryClient.invalidateQueries({ queryKey: ["orphan-campaigns", projectId, funnelId] });
