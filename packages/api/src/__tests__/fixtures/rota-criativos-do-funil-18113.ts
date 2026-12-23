@@ -67,7 +67,7 @@ export interface OpcoesDaRota {
   orcamentoMs?: number;
 }
 
-function bancoFalso({ banco, consultas }: OpcoesDaRota): Database {
+export function bancoFalso({ banco, consultas }: OpcoesDaRota): Database {
   const select = () => {
     let tabela = "";
     let cond: SQL | undefined;

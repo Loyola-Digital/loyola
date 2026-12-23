@@ -39,7 +39,11 @@ import {
 } from "../services/lp-do-anuncio.js";
 import { avaliarCura, curarCacheDeLpEmSegundoPlano } from "../services/lp-cache-selfheal.js";
 import { montarLpPorAnuncio } from "../utils/lp-por-anuncio.js";
-import { CREATIVE_PERF_SCOPE } from "../utils/cache-da-creative-performance.js";
+import {
+  CREATIVE_PERF_SCOPE,
+  impressaoDasCampanhas,
+  temUrlACurar,
+} from "../utils/cache-da-creative-performance.js";
 import {
   atribuirVendasAosAnuncios,
   escolherPlanilhaDaVendaPorLp,
@@ -116,14 +120,21 @@ export const VERSAO_DO_CACHE_CREATIVE_PERFORMANCE = "v10";
  * entrada própria; a de captação mantém a chave de antes (nenhum cache esfria).
  * As duas começam por `${stageId}:` — `esquecerCreativePerformanceDaEtapa`
  * apaga as duas quando uma planilha da etapa muda.
+ *
+ * Story 18.109: `campanhas` = os ids das campanhas APLICADAS (as da etapa ou,
+ * sem elas, as do funil). Trocar as campanhas troca a chave, então a resposta
+ * das antigas não é servida nem como fresca nem como vencida. O formato da
+ * resposta não mudou: a versão fica em `v10`.
  */
 export function chaveDoCacheCreativePerformance(
   stageId: string,
   days: number,
   venda: VendaPedida = "captacao",
+  campanhas?: readonly string[],
 ): string {
   const daVenda = venda === "captacao" ? "" : `${venda}:`;
-  return `${stageId}:${days}:${daVenda}${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}`;
+  const dasCampanhas = campanhas ? `:${impressaoDasCampanhas(campanhas)}` : "";
+  return `${stageId}:${days}:${daVenda}${VERSAO_DO_CACHE_CREATIVE_PERFORMANCE}${dasCampanhas}`;
 }
 
 const paramsSchema = z.object({
@@ -149,6 +160,10 @@ const querySchema = z.object({
 // re-bater na Meta (o botão Atualizar força fresco na hora). Evita o "loading
 // infinito" que vinha de recomputar ao vivo a cada abertura.
 const CREATIVE_PERF_TTL_MS = 2 * 60 * 60 * 1000; // 2h
+// Story 18.109: prazo da resposta com URL ainda por curar. Curto para a LP
+// aparecer logo depois da cura; a linha fica guardada, então segue de reserva
+// se a Meta falhar. Termina sozinho: a cura carimba o que a Meta não tem.
+const CREATIVE_PERF_TTL_COM_CURA_MS = 60 * 1000;
 // Orçamento de tempo pras chamadas à Meta: sob rate limit elas retentam com
 // backoff (até minutos) e o request ficava preso. Estourou → serve o cache
 // vencido (se houver) e não trava o usuário.
@@ -354,8 +369,6 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         });
       }
       const { days, refresh, venda } = queryResult.data;
-      // Versão da chave: ver `VERSAO_DO_CACHE_CREATIVE_PERFORMANCE`.
-      const cacheKey = chaveDoCacheCreativePerformance(stageId, days, venda);
       // Fora do try pra o catch (serve-stale-on-error) enxergar.
       let staleCached: { payload: unknown; computedAt: Date } | null = null;
 
@@ -391,6 +404,16 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
           return reply.code(404).send({ error: "Funil nao encontrado" });
         }
 
+        // As campanhas aplicadas: as da etapa (override) ou, sem elas, as do
+        // funil. Resolvidas ANTES do cache porque entram na chave (18.109).
+        const stageCampaigns = stage.campaigns ?? [];
+        const funnelCampaigns = funnel.campaigns ?? [];
+        const usingStage = stageCampaigns.length > 0;
+        const appliedCampaigns = usingStage ? stageCampaigns : funnelCampaigns;
+        const campaignIdsForFetch = appliedCampaigns.map((c) => c.id);
+        // Versão da chave: ver `VERSAO_DO_CACHE_CREATIVE_PERFORMANCE`.
+        const cacheKey = chaveDoCacheCreativePerformance(stageId, days, venda, campaignIdsForFetch);
+
         // Cache DB-first: serve instantâneo se houver resposta fresca (< TTL) e
         // não for refresh. `staleCached` guarda a linha (mesmo vencida) pra usar
         // como fallback se a Meta travar/rate-limit — nunca deixar o dash preso.
@@ -408,7 +431,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
             .limit(1);
           if (cached) {
             staleCached = { payload: cached.payload, computedAt: cached.computedAt };
-            if (!refresh && Date.now() - new Date(cached.computedAt).getTime() < CREATIVE_PERF_TTL_MS) {
+            const prazo = temUrlACurar(cached.payload) ? CREATIVE_PERF_TTL_COM_CURA_MS : CREATIVE_PERF_TTL_MS;
+            if (!refresh && Date.now() - new Date(cached.computedAt).getTime() < prazo) {
               return reply.code(200).send({
                 ...(cached.payload as Record<string, unknown>),
                 _cache: { hit: true, computedAt: cached.computedAt },
@@ -435,15 +459,8 @@ export default fp(async function stageCreativePerformanceRoutes(fastify) {
         }
 
         // 3. Fetch insights filtrado por campaign IDs.
-        // Stage pode ter campaigns proprias (override por etapa). Senao,
-        // cai pra funnel.campaigns que e onde a config Meta vive no projeto.
         // Sem filtro => fetchAllAdInsights traria a conta Meta inteira (bug
         // original: tabela mostrava ads de outros lancamentos).
-        const stageCampaigns = stage.campaigns ?? [];
-        const funnelCampaigns = funnel.campaigns ?? [];
-        const usingStage = stageCampaigns.length > 0;
-        const appliedCampaigns = usingStage ? stageCampaigns : funnelCampaigns;
-        const campaignIdsForFetch = appliedCampaigns.map((c) => c.id);
 
         // Sem campanhas configuradas em nenhum nivel -> resposta vazia.
         // Evita o pior caso (puxar TODOS os ads da conta).

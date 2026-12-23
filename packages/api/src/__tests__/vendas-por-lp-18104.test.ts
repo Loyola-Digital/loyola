@@ -220,7 +220,7 @@ describe("Story 18.104 — o cache da etapa (AC6, AC7 f)", () => {
 
   it("a rota de criativos usa o mesmo escopo", () => {
     const rota = ler("routes/stage-creative-performance.ts");
-    expect(rota).toMatch(/import \{ CREATIVE_PERF_SCOPE \} from "\.\.\/utils\/cache-da-creative-performance\.js";/);
+    expect(rota).toMatch(/import \{[^}]*\bCREATIVE_PERF_SCOPE\b[^}]*\} from "\.\.\/utils\/cache-da-creative-performance\.js";/);
     expect(rota).not.toMatch(/const CREATIVE_PERF_SCOPE = /);
   });
 

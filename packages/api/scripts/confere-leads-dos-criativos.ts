@@ -4,7 +4,7 @@
  *
  * Para cada etapa com aba de leads (`funnel_spreadsheets`, `type = leads`), lê
  * a resposta que a rota `creative-performance` gravou no cache
- * (`public_metrics_cache`, chave `${stageId}:${dias}:v5`) e recalcula, por
+ * (`public_metrics_cache`, chave de `chaveDoCacheCreativePerformance`) e recalcula, por
  * criativo, a regra do AC1 direto da planilha:
  *
  *   e-mails distintos entre as linhas com `utm_content` ∈ ad_ids do criativo
@@ -31,7 +31,7 @@ import { ORIGENS_PAGAS_DE_LEAD, utmContentEfetivo } from "@loyola-x/shared";
 import { readSheetData } from "../src/services/google-sheets.js";
 import { recortarLinhasPelaJanela } from "../src/utils/janela-das-linhas.js";
 import { toBusinessDayKey } from "../src/utils/sale-date.js";
-import { VERSAO_DO_CACHE_CREATIVE_PERFORMANCE } from "../src/routes/stage-creative-performance.js";
+import { chaveDoCacheCreativePerformance, VERSAO_DO_CACHE_CREATIVE_PERFORMANCE } from "../src/routes/stage-creative-performance.js";
 
 const DIAS = Number(process.argv[2] ?? 90);
 
@@ -45,22 +45,30 @@ interface CriativoDoCache {
 async function main() {
   const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
-  const { rows: etapas } = await c.query(
+  const { rows: linhas } = await c.query(
     `select p.name as projeto, f.name as funil, st.name as etapa, st.id as stage_id,
             f.project_id, x.spreadsheet_id, x.sheet_name, x.column_mapping as map,
-            m.payload, m.computed_at
+            st.campaigns as da_etapa, f.campaigns as do_funil
        from funnel_spreadsheets x
        join funnel_stages st on st.id = x.stage_id
        join funnels f on f.id = st.funnel_id
        join projects p on p.id = f.project_id
-       left join public_metrics_cache m
-              on m.project_id = f.project_id
-             and m.scope = 'creative-performance'
-             and m.key = st.id || ':' || $1 || ':' || $2
       where x.type = 'leads'
       order by p.name, f.name, st.name`,
-    [String(DIAS), VERSAO_DO_CACHE_CREATIVE_PERFORMANCE],
   );
+  // Story 18.109: a chave leva as campanhas aplicadas — as da etapa ou, sem
+  // elas, as do funil, como na rota.
+  const chaveDe = (e: { stage_id: string; da_etapa: { id: string }[] | null; do_funil: { id: string }[] | null }) => {
+    const aplicadas = e.da_etapa?.length ? e.da_etapa : (e.do_funil ?? []);
+    return chaveDoCacheCreativePerformance(e.stage_id, DIAS, "captacao", aplicadas.map((x) => x.id));
+  };
+  const { rows: guardadas } = await c.query(
+    `select project_id, key, payload, computed_at from public_metrics_cache
+      where scope = 'creative-performance' and key = any($1)`,
+    [linhas.map(chaveDe)],
+  );
+  const porChave = new Map(guardadas.map((g) => [`${g.project_id}|${g.key}`, g]));
+  const etapas = linhas.map((e) => ({ ...e, ...porChave.get(`${e.project_id}|${chaveDe(e)}`) }));
   await c.end();
 
   let divergencias = 0;

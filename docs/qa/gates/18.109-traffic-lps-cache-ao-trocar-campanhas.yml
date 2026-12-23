@@ -1,0 +1,89 @@
+schema: 1
+story: '18.109'
+story_title: 'LPs e Criativos presos nas campanhas antigas (cache de 2 h)'
+gate: PASS
+status_reason: >-
+  Re-gate de 31179881. O delete depois da cura saiu; a resposta com URL por curar vale 1 min e segue guardada como
+  reserva. REL-001, REQ-001, REL-002, REL-003 e MNT-001 estão fechados, e o TEST-001 também, com uma lacuna low
+  (TEST-002). O prazo curto termina em todos os cenários de Meta testados; só não termina se o próprio banco recusar a
+  gravação da cura. Faltam a conferência visual e a T5 em produção.
+reviewer: 'Quinn'
+updated: '2026-12-23T15:12:20Z'
+pr: null
+branch: 'feat/18.109-cache-ao-trocar-campanhas (base origin/main 4ab77e38)'
+commits: ['aacea44f', '31179881']
+coderabbit_status: 'SKIPPED (CLI não disponível nesta máquina macOS)'
+
+history:
+  - gate: CONCERNS
+    at: '2026-12-23'
+    commit: 'aacea44f'
+    reason: 'REL-001, REQ-001 e TEST-001 medium; REL-002, REL-003, MNT-001 e PERF-001 low.'
+  - gate: PASS
+    at: '2026-12-23T15:12:20Z'
+    commit: '31179881'
+    reason: 'Cenários do gate anterior refeitos na rota real; só achados low em aberto, mais DATA-001, que já existia.'
+
+top_issues:
+  - id: 'TEST-002'
+    severity: low
+    finding: >-
+      Nenhum teste cobre `cache_desatualizado` em temUrlACurar (cache-da-creative-performance.ts:35): tirar essa causa
+      deixa os 80 testes verdes, e a LP de anúncio com cache velho voltaria a ficar 2 h sem link.
+    suggested_action: 'Um caso com criativo sem linkUrlResolver.'
+  - id: 'PERF-002'
+    severity: low
+    finding: >-
+      Com URL por curar, cada abertura depois de 1 min vai à Meta, mesmo nos 10 min de cooldown, em que nada pode ter
+      mudado. Se os insights falham, a cura nem é tentada, e cada abertura espera até 25 s antes de servir a reserva. Se
+      a gravação do criativo falha no banco, isso não termina (13 aberturas, 13 leituras). Não há laço automático: só
+      aberturas de tela contam, e o web segura 5 min por navegador.
+    suggested_action: 'Aceitar e acompanhar o log "servindo cache vencido" depois do deploy.'
+  - id: 'PERF-001'
+    severity: low
+    finding: 'Cada clique no seletor, com a tabela na tela, recalcula na Meta. Aceito pelo @dev.'
+    suggested_action: 'Acompanhar.'
+  - id: 'DATA-001'
+    severity: medium
+    finding: >-
+      Já existia (29.56), fora desta story: falha de lote na busca de criativos fica gravada como "sem link na Meta", e
+      nem a cura nem o sync perguntam de novo. Se acontecer com a campanha nova, a LP dela fica em "Sem link resolvido"
+      sem prazo, e o Atualizar não resolve. Não é regressão, por isso não segura o gate.
+    suggested_action: '@po: story própria.'
+waiver: { active: false }
+
+closed_issues:
+  - id: 'REL-001'
+    closed_by: 'Nada é apagado. fetchAdCreatives real com o fetch rejeitando: a resposta segue disponível.'
+  - id: 'REQ-001'
+    closed_by: 'Com 250 anúncios, 0 sem LP em 25 min (3 curas). Duas etapas no mesmo cooldown: a segunda resolve depois da cura seguinte.'
+  - id: 'REL-002'
+    closed_by: 'A corrida 30/90 dias se corrige na abertura depois de 1 min.'
+  - id: 'REL-003'
+    closed_by: 'Com a Meta fora, a rota serve a linha vencida (stale). Mutante B6 morto.'
+  - id: 'TEST-001'
+    closed_by: 'O teste do delete saiu com o código. Os do prazo matam B1, B2, B3, B5 e B6.'
+  - id: 'MNT-001'
+    closed_by: 'O script monta a chave pela função da rota, com as campanhas da etapa ou do funil. Tipos limpos; não executado.'
+
+checks:
+  code_review: 'PASS. temUrlACurar usa as mesmas duas causas de listasDaCura; lp-cache-selfheal.ts está igual ao main.'
+  termination: 'Meta de criativos fora: termina em 1 recálculo (com o efeito de DATA-001). Mais de 100 anúncios: 100 a cada 10 min. Várias etapas: uma por cooldown. Banco recusando a gravação: não termina (PERF-002).'
+  acceptance_criteria: 'PASS. AC1 a AC5, com o AC2 reescrito.'
+  security: 'PASS. Nenhum dado novo exposto.'
+  api_contract: 'PASS. Nenhum campo novo; contrato não sobe.'
+
+technical_gates:
+  typecheck: 'API: exit 0. Script com tsconfig temporário fora do repositório: exit 0. Web: exit 0 no 1º gate; sem mudança desde então.'
+  lint: 'eslint dos arquivos da API mudados: exit 0'
+  api_tests: '215/215 em 11 arquivos relacionados'
+  web_tests: '36/36 em 4 arquivos; 312/312 em 17 no 1º gate, sem mudança no web desde então'
+  build: 'Não rodado.'
+
+verified_by_qa:
+  mutantes: '7 mutações, revertidas: 6 mortas; B4 (sem cache_desatualizado) sobrevive.'
+  sondas: '7 cenários na rota real com banco falso e relógio controlado (arquivo temporário removido).'
+  not_verified:
+    - 'Visual e produção (T5: fzm4 e DG-PG06).'
+    - 'O script contra o banco.'
+    - 'Suítes completas e next build.'
